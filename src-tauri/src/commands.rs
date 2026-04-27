@@ -5,6 +5,7 @@ use crate::agent::{self, SharedAgent};
 use crate::db::Db;
 use crate::keychain;
 use crate::models::{Message, Session};
+use crate::oauth;
 
 fn err_to_string<E: std::fmt::Display>(e: E) -> String {
     e.to_string()
@@ -88,22 +89,57 @@ pub fn is_session_running(agent: State<SharedAgent>, session_id: String) -> bool
 }
 
 #[derive(Debug, Serialize)]
-pub struct ApiKeyStatus {
-    pub has_key: bool,
+pub struct AuthStatus {
+    pub mode: String,
+    pub has_api_key: bool,
+    pub has_oauth_token: bool,
 }
 
 #[tauri::command]
-pub fn has_api_key() -> Result<ApiKeyStatus, String> {
-    let key = keychain::get_api_key().map_err(err_to_string)?;
-    Ok(ApiKeyStatus { has_key: key.is_some() })
+pub fn get_auth_status() -> Result<AuthStatus, String> {
+    let mode = keychain::get(keychain::AUTH_MODE)
+        .map_err(err_to_string)?
+        .unwrap_or_else(|| "api_key".to_string());
+    let has_api_key = keychain::get(keychain::API_KEY)
+        .map_err(err_to_string)?
+        .is_some();
+    let has_oauth_token = keychain::get(keychain::OAUTH_TOKEN)
+        .map_err(err_to_string)?
+        .is_some();
+    Ok(AuthStatus { mode, has_api_key, has_oauth_token })
+}
+
+#[tauri::command]
+pub fn set_auth_mode(mode: String) -> Result<(), String> {
+    if mode != "api_key" && mode != "oauth" {
+        return Err(format!("invalid auth mode: {mode}"));
+    }
+    keychain::set(keychain::AUTH_MODE, &mode).map_err(err_to_string)
 }
 
 #[tauri::command]
 pub fn set_api_key(value: String) -> Result<(), String> {
-    keychain::set_api_key(&value).map_err(err_to_string)
+    keychain::set(keychain::API_KEY, &value).map_err(err_to_string)
 }
 
 #[tauri::command]
 pub fn clear_api_key() -> Result<(), String> {
-    keychain::clear_api_key().map_err(err_to_string)
+    keychain::clear(keychain::API_KEY).map_err(err_to_string)
+}
+
+#[tauri::command]
+pub fn set_oauth_token(value: String) -> Result<(), String> {
+    keychain::set(keychain::OAUTH_TOKEN, &value).map_err(err_to_string)
+}
+
+#[tauri::command]
+pub fn clear_oauth_token() -> Result<(), String> {
+    keychain::clear(keychain::OAUTH_TOKEN).map_err(err_to_string)
+}
+
+#[tauri::command]
+pub fn import_claude_cli_token() -> Result<oauth::ImportedToken, String> {
+    let imported = oauth::import_from_claude_cli().map_err(err_to_string)?;
+    keychain::set(keychain::OAUTH_TOKEN, &imported.access_token).map_err(err_to_string)?;
+    Ok(imported)
 }

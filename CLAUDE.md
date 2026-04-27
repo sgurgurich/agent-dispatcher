@@ -72,7 +72,7 @@ src/                        React + TS frontend
     SettingsDialog.tsx      API key set/clear (keychain-backed)
 
 src-tauri/                  Rust backend (Tauri 2)
-  Cargo.toml                deps: tauri 2, rusqlite (bundled), keyring 3, tokio, parking_lot, chrono, uuid, anyhow, thiserror
+  Cargo.toml                deps: tauri 2, rusqlite (bundled), keyring 3 (with `apple-native` + `windows-native` + `linux-native-sync-persistent` features — without these the crate falls back to a no-op mock backend that silently drops writes), tokio, parking_lot, chrono, uuid, anyhow, thiserror, dirs
   tauri.conf.json           productName, identifier, externalBin sidecar entry
   capabilities/default.json shell:allow-spawn / allow-stdin-write / allow-kill scoped to the sidecar; dialog:default
   build.rs                  Tauri default
@@ -81,7 +81,8 @@ src-tauri/                  Rust backend (Tauri 2)
     lib.rs                  Tauri builder, plugin init, .manage(Db) + .manage(Arc<AgentManager>), invoke_handler
     models.rs               Session, Message structs (serde)
     db.rs                   open(path), migrations, CRUD; Mutex<Connection> wrapped in Arc
-    keychain.rs             get/set/clear_api_key — service "com.gurgurich.agentmanager", key "anthropic_api_key"
+    keychain.rs             generic get/set/clear over named slots; constants: API_KEY, OAUTH_TOKEN, AUTH_MODE
+    oauth.rs                import_from_claude_cli — parse ~/.claude/.credentials.json
     agent.rs                AgentManager (HashMap<session_id, CommandChild>); send_prompt spawns sidecar, parses stdout JSON-lines, persists+emits
     commands.rs             #[tauri::command] handlers; thin glue around db/agent/keychain
 
@@ -102,7 +103,11 @@ sidecar/                    Bun TypeScript sidecar
 
 **Args passed by Rust:** `--cwd <abs path> --model <id> [--resume <sdk_session_id>]`
 
-**Env passed by Rust:** `ANTHROPIC_API_KEY=<from keychain>`
+**Env passed by Rust** (one of, depending on `auth_mode` in keychain):
+- `ANTHROPIC_API_KEY=<from keychain>` — when mode is `api_key` (default)
+- `CLAUDE_CODE_OAUTH_TOKEN=<from keychain>` — when mode is `oauth`
+
+The Claude Agent SDK accepts either; the sidecar itself does not branch.
 
 **Stdin (one JSON line, then we move on):**
 ```json
@@ -175,9 +180,13 @@ Defined in `src-tauri/src/commands.rs`, registered in `src-tauri/src/lib.rs`.
 | `send_prompt`        | `{ sessionId, prompt }`                       | `void` (async; events follow) |
 | `interrupt_session`  | `{ sessionId }`                               | `void`               |
 | `is_session_running` | `{ sessionId }`                               | `boolean`            |
-| `has_api_key`        | —                                             | `{ has_key: bool }`  |
+| `get_auth_status`    | —                                             | `{ mode, has_api_key, has_oauth_token }` |
+| `set_auth_mode`      | `{ mode: "api_key" \| "oauth" }`              | `void`               |
 | `set_api_key`        | `{ value }`                                   | `void`               |
 | `clear_api_key`      | —                                             | `void`               |
+| `set_oauth_token`    | `{ value }`                                   | `void`               |
+| `clear_oauth_token`  | —                                             | `void`               |
+| `import_claude_cli_token` | —                                        | `{ access_token, expires_at, subscription_type }` (also writes to keychain) |
 
 > **Tauri arg-name gotcha:** Tauri converts Rust `snake_case` argument
 > names to JS `camelCase` automatically. That is why the frontend passes
@@ -264,17 +273,27 @@ host or use `cargo install --target` cross-compilation; not yet wired up.
 
 ## Auth
 
-API key is stored via the `keyring` crate:
+Two auth modes, user-selectable in Settings. Both secrets are stored via the
+`keyring` crate (macOS Keychain / Windows Credential Manager / Linux Secret
+Service). Service: `com.gurgurich.agentmanager`. Three slots:
 
-- macOS: Keychain Services, generic password
-- Windows: Credential Manager
-- Linux: Secret Service
+| Slot                       | Contents                                  |
+| -------------------------- | ----------------------------------------- |
+| `anthropic_api_key`        | API key (`sk-ant-...`)                    |
+| `claude_code_oauth_token`  | Claude.ai OAuth access token (`sk-ant-oat01-...`) |
+| `auth_mode`                | `"api_key"` (default) or `"oauth"`        |
 
-Service: `com.gurgurich.agentmanager`, account/key: `anthropic_api_key`.
-Read on every `send_prompt`; passed to sidecar as `ANTHROPIC_API_KEY` env.
-Never logged; never sent to the frontend.
+Read on every `send_prompt`; passed to the sidecar as **either**
+`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` based on `auth_mode`. Never
+logged; never sent to the frontend.
 
-The SDK accepts `ANTHROPIC_API_KEY` natively. No subscription needed.
+**OAuth import (`oauth.rs`):** `import_claude_cli_token` reads
+`~/.claude/.credentials.json` (the Claude Code CLI's credential store),
+extracts `claudeAiOauth.accessToken`, and writes it into the keychain. The
+imported value is a snapshot — Claude Code refreshes its own file on use, so
+when the saved token expires, run `claude` once to refresh and re-import.
+
+The Agent SDK accepts either credential natively; the sidecar does not branch.
 
 ---
 
@@ -347,7 +366,7 @@ SDK/network/auth issues from Tauri/IPC issues.
 | Platform | Status                    |
 | -------- | ------------------------- |
 | macOS    | Working (primary target)  |
-| Windows  | Untested. No platform-specific code in our crates; deps support Windows. Build: `bun run build:sidecar && bun run tauri:build` should work. Verify and update this table on first build. |
+| Windows  | Working (verified 2026-04-27 via `bun run tauri:dev` on Windows 11). Sidecar binary lands as `agent-sidecar-x86_64-pc-windows-msvc.exe`. Keyring backend is Credential Manager. |
 | Linux    | Unverified, expected to work. |
 
 When verifying Windows: pay attention to (a) sidecar binary naming

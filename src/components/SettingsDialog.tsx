@@ -1,27 +1,49 @@
 import { useEffect, useState } from "react";
-import { clearApiKey, hasApiKey, setApiKey } from "../api";
+import {
+  AuthMode,
+  AuthStatus,
+  clearApiKey,
+  clearOauthToken,
+  getAuthStatus,
+  importClaudeCliToken,
+  setApiKey,
+  setAuthMode,
+  setOauthToken,
+} from "../api";
+
+function formatExpiry(ms: number | null): { text: string; expired: boolean } {
+  if (ms === null) return { text: "no expiry on file", expired: false };
+  const date = new Date(ms);
+  const expired = ms < Date.now();
+  const text = date.toLocaleString();
+  return { text: expired ? `${text} (expired)` : text, expired };
+}
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
-  const [hasKey, setHasKey] = useState<boolean | null>(null);
-  const [value, setValue] = useState("");
+  const [status, setStatus] = useState<AuthStatus | null>(null);
+  const [apiKeyValue, setApiKeyValue] = useState("");
+  const [oauthValue, setOauthValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [importInfo, setImportInfo] = useState<string | null>(null);
+
+  async function refresh() {
+    try {
+      setStatus(await getAuthStatus());
+    } catch (e: any) {
+      setError(String(e));
+    }
+  }
 
   useEffect(() => {
-    hasApiKey().then((s) => setHasKey(s.has_key));
+    refresh();
   }, []);
 
-  async function save() {
-    if (!value.trim()) {
-      setError("Enter an API key");
-      return;
-    }
+  async function withBusy(fn: () => Promise<void>) {
     setBusy(true);
     setError(null);
     try {
-      await setApiKey(value.trim());
-      setHasKey(true);
-      setValue("");
+      await fn();
     } catch (e: any) {
       setError(String(e));
     } finally {
@@ -29,42 +51,176 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
-  async function clear() {
-    setBusy(true);
-    try {
+  async function changeMode(mode: AuthMode) {
+    await withBusy(async () => {
+      await setAuthMode(mode);
+      await refresh();
+    });
+  }
+
+  async function saveApiKey() {
+    if (!apiKeyValue.trim()) return setError("Enter an API key");
+    await withBusy(async () => {
+      await setApiKey(apiKeyValue.trim());
+      setApiKeyValue("");
+      await refresh();
+    });
+  }
+
+  async function removeApiKey() {
+    await withBusy(async () => {
       await clearApiKey();
-      setHasKey(false);
-    } finally {
-      setBusy(false);
-    }
+      await refresh();
+    });
+  }
+
+  async function saveOauth() {
+    if (!oauthValue.trim()) return setError("Enter an OAuth token");
+    await withBusy(async () => {
+      await setOauthToken(oauthValue.trim());
+      setOauthValue("");
+      setImportInfo(null);
+      await refresh();
+    });
+  }
+
+  async function removeOauth() {
+    await withBusy(async () => {
+      await clearOauthToken();
+      setImportInfo(null);
+      await refresh();
+    });
+  }
+
+  async function importFromCli() {
+    await withBusy(async () => {
+      const t = await importClaudeCliToken();
+      const exp = formatExpiry(t.expires_at);
+      const sub = t.subscription_type ? ` · ${t.subscription_type}` : "";
+      setImportInfo(`Imported${sub}. Expires: ${exp.text}`);
+      await refresh();
+    });
+  }
+
+  if (!status) {
+    return (
+      <div className="modal-backdrop" onClick={onClose}>
+        <div className="modal" onClick={(e) => e.stopPropagation()}>
+          <h2>Settings</h2>
+          <div>Loading…</div>
+        </div>
+      </div>
+    );
   }
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>Settings</h2>
+
+        <div className="row">
+          <label>Authentication mode</label>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => changeMode("oauth")}
+              disabled={busy}
+              className={status.mode === "oauth" ? "primary" : ""}
+              style={{ flex: 1, textAlign: "left" }}
+            >
+              {status.mode === "oauth" ? "● " : "○ "}Claude subscription
+              {status.has_oauth_token && (
+                <span style={{ fontSize: 11, opacity: 0.7, marginLeft: 6 }}>· token saved</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => changeMode("api_key")}
+              disabled={busy}
+              className={status.mode === "api_key" ? "primary" : ""}
+              style={{ flex: 1, textAlign: "left" }}
+            >
+              {status.mode === "api_key" ? "● " : "○ "}Anthropic API key
+              {status.has_api_key && (
+                <span style={{ fontSize: 11, opacity: 0.7, marginLeft: 6 }}>· key saved</span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        <div className="row">
+          <label>Claude subscription token</label>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button onClick={importFromCli} disabled={busy}>
+              Import from Claude Code CLI
+            </button>
+            {status.has_oauth_token && (
+              <button className="danger" onClick={removeOauth} disabled={busy}>
+                Remove
+              </button>
+            )}
+          </div>
+          {importInfo && (
+            <div style={{ fontSize: 12, color: "var(--text-faint)" }}>{importInfo}</div>
+          )}
+          <div style={{ fontSize: 12, color: "var(--text-faint)" }}>
+            Reads <code>~/.claude/.credentials.json</code>. If your token is expired, run{" "}
+            <code>claude</code> in a terminal first to refresh it, then re-import.
+          </div>
+          <input
+            type="password"
+            value={oauthValue}
+            onChange={(e) => setOauthValue(e.target.value)}
+            placeholder={
+              status.has_oauth_token ? "•••••• (stored in OS keychain)" : "or paste a token manually"
+            }
+          />
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button
+              className="primary"
+              onClick={saveOauth}
+              disabled={busy || !oauthValue.trim()}
+            >
+              {busy ? "Saving…" : "Save token"}
+            </button>
+          </div>
+        </div>
+
         <div className="row">
           <label>Anthropic API key</label>
           <input
             type="password"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            placeholder={hasKey ? "•••••• (stored in OS keychain)" : "sk-ant-..."}
+            value={apiKeyValue}
+            onChange={(e) => setApiKeyValue(e.target.value)}
+            placeholder={
+              status.has_api_key ? "•••••• (stored in OS keychain)" : "sk-ant-..."
+            }
           />
           <div style={{ fontSize: 12, color: "var(--text-faint)" }}>
-            Stored securely in your OS keychain. Used as ANTHROPIC_API_KEY for the agent.
+            Pay-per-token via console.anthropic.com. Sent as{" "}
+            <code>ANTHROPIC_API_KEY</code> to the agent.
+          </div>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            {status.has_api_key && (
+              <button className="danger" onClick={removeApiKey} disabled={busy}>
+                Remove
+              </button>
+            )}
+            <button
+              className="primary"
+              onClick={saveApiKey}
+              disabled={busy || !apiKeyValue.trim()}
+            >
+              {busy ? "Saving…" : "Save key"}
+            </button>
           </div>
         </div>
+
         {error && <div style={{ color: "var(--error)", fontSize: 13 }}>{error}</div>}
+
         <div className="actions">
-          {hasKey && (
-            <button className="danger" onClick={clear} disabled={busy}>
-              Remove
-            </button>
-          )}
-          <button onClick={onClose} disabled={busy}>Close</button>
-          <button className="primary" onClick={save} disabled={busy || !value.trim()}>
-            {busy ? "Saving…" : "Save"}
+          <button onClick={onClose} disabled={busy}>
+            Close
           </button>
         </div>
       </div>

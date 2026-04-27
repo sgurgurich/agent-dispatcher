@@ -81,8 +81,20 @@ pub async fn send_prompt(
     let session = db
         .get_session(&session_id)?
         .ok_or_else(|| anyhow!("Session not found"))?;
-    let api_key = keychain::get_api_key()?
-        .ok_or_else(|| anyhow!("No API key set. Add one in Settings."))?;
+    let mode = keychain::get(keychain::AUTH_MODE)?.unwrap_or_else(|| "api_key".to_string());
+    let (env_name, secret) = match mode.as_str() {
+        "oauth" => {
+            let tok = keychain::get(keychain::OAUTH_TOKEN)?.ok_or_else(|| {
+                anyhow!("No OAuth token set. Add one in Settings or import from Claude Code.")
+            })?;
+            ("CLAUDE_CODE_OAUTH_TOKEN", tok)
+        }
+        _ => {
+            let key = keychain::get(keychain::API_KEY)?
+                .ok_or_else(|| anyhow!("No API key set. Add one in Settings."))?;
+            ("ANTHROPIC_API_KEY", key)
+        }
+    };
 
     // Persist + emit user message immediately.
     let user_payload = serde_json::json!({ "type": "user_text", "text": prompt });
@@ -106,7 +118,7 @@ pub async fn send_prompt(
         .sidecar("agent-sidecar")
         .map_err(|e| anyhow!("Failed to locate sidecar: {e}"))?
         .args(["--cwd", &session.cwd, "--model", &session.model])
-        .env("ANTHROPIC_API_KEY", &api_key);
+        .env(env_name, &secret);
     if let Some(rid) = session.sdk_session_id.as_deref() {
         cmd = cmd.args(["--resume", rid]);
     }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import "./styles.css";
-import { hasApiKey, listSessions } from "./api";
+import { getAuthStatus, listSessions } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { Chat } from "./components/Chat";
 import { NewSessionDialog } from "./components/NewSessionDialog";
@@ -12,7 +12,7 @@ function App() {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [needsKey, setNeedsKey] = useState(false);
+  const [needsAuth, setNeedsAuth] = useState(false);
 
   const refresh = useCallback(async () => {
     const list = await listSessions();
@@ -20,9 +20,15 @@ function App() {
     if (!activeId && list.length > 0) setActiveId(list[0].id);
   }, [activeId]);
 
+  const refreshAuth = useCallback(async () => {
+    const s = await getAuthStatus();
+    const ok = s.mode === "oauth" ? s.has_oauth_token : s.has_api_key;
+    setNeedsAuth(!ok);
+  }, []);
+
   useEffect(() => {
     refresh();
-    hasApiKey().then((s) => setNeedsKey(!s.has_key));
+    refreshAuth();
   }, []);
 
   const active = sessions.find((s) => s.id === activeId) ?? null;
@@ -37,10 +43,11 @@ function App() {
         onSettings={() => setShowSettings(true)}
       />
       <div style={{ flex: 1, display: "flex", flexDirection: "column", minWidth: 0 }}>
-        {needsKey && (
+        {needsAuth && (
           <div className="banner">
             <span style={{ flex: 1 }}>
-              No Anthropic API key set. Add one in Settings to start chatting.
+              No credentials set for the active auth mode. Add a Claude subscription
+              token or an Anthropic API key in Settings.
             </span>
             <button onClick={() => setShowSettings(true)}>Open Settings</button>
           </div>
@@ -70,7 +77,7 @@ function App() {
         <SettingsDialog
           onClose={() => {
             setShowSettings(false);
-            hasApiKey().then((s) => setNeedsKey(!s.has_key));
+            refreshAuth();
           }}
         />
       )}

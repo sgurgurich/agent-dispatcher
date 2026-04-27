@@ -3,6 +3,7 @@ mod commands;
 mod db;
 mod keychain;
 mod models;
+mod oauth;
 
 use std::sync::Arc;
 use tauri::Manager;
@@ -37,9 +38,13 @@ pub fn run() {
             commands::send_prompt,
             commands::interrupt_session,
             commands::is_session_running,
-            commands::has_api_key,
+            commands::get_auth_status,
+            commands::set_auth_mode,
             commands::set_api_key,
             commands::clear_api_key,
+            commands::set_oauth_token,
+            commands::clear_oauth_token,
+            commands::import_claude_cli_token,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

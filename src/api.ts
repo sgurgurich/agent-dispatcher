@@ -43,8 +43,26 @@ export async function isSessionRunning(sessionId: string): Promise<boolean> {
   return invoke("is_session_running", { sessionId });
 }
 
-export async function hasApiKey(): Promise<{ has_key: boolean }> {
-  return invoke("has_api_key");
+export type AuthMode = "api_key" | "oauth";
+
+export interface AuthStatus {
+  mode: AuthMode;
+  has_api_key: boolean;
+  has_oauth_token: boolean;
+}
+
+export interface ImportedToken {
+  access_token: string;
+  expires_at: number | null;
+  subscription_type: string | null;
+}
+
+export async function getAuthStatus(): Promise<AuthStatus> {
+  return invoke("get_auth_status");
+}
+
+export async function setAuthMode(mode: AuthMode): Promise<void> {
+  return invoke("set_auth_mode", { mode });
 }
 
 export async function setApiKey(value: string): Promise<void> {
@@ -53,6 +71,18 @@ export async function setApiKey(value: string): Promise<void> {
 
 export async function clearApiKey(): Promise<void> {
   return invoke("clear_api_key");
+}
+
+export async function setOauthToken(value: string): Promise<void> {
+  return invoke("set_oauth_token", { value });
+}
+
+export async function clearOauthToken(): Promise<void> {
+  return invoke("clear_oauth_token");
+}
+
+export async function importClaudeCliToken(): Promise<ImportedToken> {
+  return invoke("import_claude_cli_token");
 }
 
 export async function pickDirectory(): Promise<string | null> {
