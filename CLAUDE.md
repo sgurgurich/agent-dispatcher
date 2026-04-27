@@ -1,9 +1,32 @@
-# Agent Manager — instructions for Claude
+# Agent Manager — handoff notes for the next Claude
 
 A cross-platform desktop app (Tauri 2) for managing Claude Code-style agent
 sessions, intended for environments where the official Claude Code app is
 unavailable. Sessions are persisted in a local SQLite DB; agent runs use the
 Claude Agent SDK via a bundled Bun-compiled sidecar.
+
+> **Repo on GitHub:** [`sgurgurich/agent-dispatcher`](https://github.com/sgurgurich/agent-dispatcher).
+> The local directory is named `agent-manager`; the GitHub repo is
+> `agent-dispatcher`. The Tauri product name and identifier are
+> `Agent Manager` / `com.gurgurich.agentmanager`. Don't rename without asking.
+
+---
+
+## Read this first
+
+If you are picking this up cold:
+
+1. Skim this file end-to-end (it's the source of truth for layout, IPC, and
+   conventions).
+2. Run `cargo check` in `src-tauri/` and `bunx tsc --noEmit` at the repo
+   root and inside `sidecar/` — all three should pass cleanly. If they
+   don't, that's your starting point.
+3. Run `bun run build:sidecar` to confirm the sidecar builds.
+4. **Update `CLAUDE.md` and `README.md` in the same commit as any
+   architecture, IPC, schema, command name, or workflow change.** This is
+   a hard rule from the repo owner.
+
+---
 
 ## Architecture
 
@@ -15,7 +38,7 @@ Claude Agent SDK via a bundled Bun-compiled sidecar.
                │ Tauri invoke + events
 ┌──────────────▼────────────────────┐
 │  Rust backend  (src-tauri/src/)   │
-│  - SQLite (rusqlite)              │
+│  - SQLite (rusqlite, bundled)     │
 │  - OS keychain (keyring)          │
 │  - Spawns sidecar per turn        │
 └──────────────┬────────────────────┘
@@ -27,103 +50,337 @@ Claude Agent SDK via a bundled Bun-compiled sidecar.
 └───────────────────────────────────┘
 ```
 
-### Repo layout
+Each prompt turn starts a fresh sidecar process. Across turns, SDK session
+state is preserved by passing `--resume <sdk_session_id>`; we capture that
+id from the SDK's `system/init` message and store it on `sessions`.
 
-- `src/` — React + TS frontend
-  - `App.tsx`, `api.ts`, `types.ts`, `styles.css`
-  - `components/` — `Sidebar`, `Chat`, `MessageItem`, `NewSessionDialog`, `SettingsDialog`
-- `src-tauri/` — Rust backend (Tauri 2)
-  - `src/lib.rs` — entrypoint, plugins, command registration
-  - `src/db.rs` — SQLite (`rusqlite`, bundled)
-  - `src/keychain.rs` — `ANTHROPIC_API_KEY` in OS keychain via `keyring`
-  - `src/agent.rs` — sidecar spawning, stdout JSON-line parsing, event emission
-  - `src/commands.rs` — Tauri commands invoked from the frontend
-  - `src/models.rs` — `Session`, `Message` structs
-  - `binaries/` — built sidecar binaries (`agent-sidecar-<target-triple>`),
-    gitignored, regenerate with `bun run build:sidecar`
-- `sidecar/` — Bun TypeScript sidecar
-  - `src/index.ts` — reads args + one JSON-line on stdin, calls `query()`,
-    streams events on stdout
-  - `build.ts` — invokes `bun build --compile` and emits the binary into
-    `src-tauri/binaries/` with the correct target-triple suffix
+---
 
-### IPC protocol (Rust → sidecar via stdio JSON-lines)
+## Repo layout
 
-Stdin (one JSON line, then EOF or sidecar reads no more):
-```json
-{"prompt": "..."}
+```
+src/                        React + TS frontend
+  App.tsx                   top-level layout, dialog state, refresh logic
+  api.ts                    thin wrappers around Tauri invoke + listen
+  types.ts                  Session, Message, AgentEvent, MODELS list
+  styles.css                hand-rolled dark theme (no UI framework)
+  components/
+    Sidebar.tsx             session list + new/settings buttons
+    Chat.tsx                message list + composer + event subscription
+    MessageItem.tsx         renders user_text / assistant / tool_use / tool_result / system / result
+    NewSessionDialog.tsx    title, cwd picker, model dropdown
+    SettingsDialog.tsx      API key set/clear (keychain-backed)
+
+src-tauri/                  Rust backend (Tauri 2)
+  Cargo.toml                deps: tauri 2, rusqlite (bundled), keyring 3, tokio, parking_lot, chrono, uuid, anyhow, thiserror
+  tauri.conf.json           productName, identifier, externalBin sidecar entry
+  capabilities/default.json shell:allow-spawn / allow-stdin-write / allow-kill scoped to the sidecar; dialog:default
+  build.rs                  Tauri default
+  src/
+    main.rs                 thin entrypoint -> agent_manager_lib::run
+    lib.rs                  Tauri builder, plugin init, .manage(Db) + .manage(Arc<AgentManager>), invoke_handler
+    models.rs               Session, Message structs (serde)
+    db.rs                   open(path), migrations, CRUD; Mutex<Connection> wrapped in Arc
+    keychain.rs             get/set/clear_api_key — service "com.gurgurich.agentmanager", key "anthropic_api_key"
+    agent.rs                AgentManager (HashMap<session_id, CommandChild>); send_prompt spawns sidecar, parses stdout JSON-lines, persists+emits
+    commands.rs             #[tauri::command] handlers; thin glue around db/agent/keychain
+
+  binaries/                 sidecar binaries land here (gitignored)
+                            naming: agent-sidecar-<rustc-host-triple>[.exe]
+
+sidecar/                    Bun TypeScript sidecar
+  package.json              deps: @anthropic-ai/claude-agent-sdk
+  src/index.ts              parseArgs -> readFirstJsonLine -> query() -> stream messages
+  build.ts                  invokes `bun build --compile` with target-triple suffix
 ```
 
-Args: `--cwd <path> --model <id> [--resume <sdk_session_id>]`
-Env: `ANTHROPIC_API_KEY`
+---
 
-Stdout (newline-delimited JSON, one event per line):
-- `{"type":"session","session_id":"<sdk-id>"}` — emitted on system/init
-- `{"type":"message","data":<sdk message object>}` — every SDK message
-- `{"type":"error","error":"..."}`
-- `{"type":"done"}`
+## IPC: Rust ↔ sidecar (stdio JSON-lines)
 
-### SQLite schema
+**Rust spawns** the sidecar via `tauri_plugin_shell::ShellExt::shell().sidecar("agent-sidecar")`.
 
-- `sessions(id, title, cwd, model, sdk_session_id, created_at, updated_at)`
-- `messages(id, session_id, role, content_json, created_at)`
+**Args passed by Rust:** `--cwd <abs path> --model <id> [--resume <sdk_session_id>]`
 
-`content_json` for user-typed messages is `{type:"user_text", text}`. For
-agent output, it's the raw SDK message (assistant/user/system/result), so
-the frontend has full fidelity for rendering tool uses, results, etc.
+**Env passed by Rust:** `ANTHROPIC_API_KEY=<from keychain>`
 
-### Resumption
+**Stdin (one JSON line, then we move on):**
+```json
+{"prompt": "user-typed text including newlines"}
+```
+Why a JSON line and not a CLI arg: avoids Windows' 32K arg-length limit
+and avoids needing to close stdin to signal EOF.
 
-On each turn, Rust starts a fresh sidecar. If the session has an
-`sdk_session_id` from a prior turn, it's passed as `--resume`. The SDK
-emits a new session id on `system/init`; we persist it for the next turn.
+**Stdout (newline-delimited JSON, one event per line):**
 
-### Frontend events
+| Event line                                        | Meaning                                  |
+| ------------------------------------------------- | ---------------------------------------- |
+| `{"type":"session","session_id":"<sdk-id>"}`      | First-turn-only: SDK's session_id from `system/init`. Persist as `sessions.sdk_session_id` for next-turn `--resume`. |
+| `{"type":"message","data":<sdk message object>}`  | Every SDK message. Persisted verbatim into `messages.content_json`. |
+| `{"type":"error","error":"..."}`                  | Sidecar caught an exception. Sidecar exits non-zero after emitting. |
+| `{"type":"done"}`                                 | Iterator exhausted normally. (Rust also detects exit via `CommandEvent::Terminated`.) |
 
-Backend emits `agent:event` with payload `{ session_id, kind, data }`:
-- `kind: "user_message"` — the prompt the user just sent
-- `kind: "sdk_session"` — `{ sdkSessionId }`
-- `kind: "message"` — full SDK message
-- `kind: "error"` — `{ error }`
-- `kind: "done"` — `{ code, stderr }`
+The sidecar will not produce any other line on stdout. Logs go to stderr.
 
-## Dev workflow
+---
+
+## SQLite schema
+
+DB lives at `app.path().app_data_dir() / agent-manager.sqlite`.
+On macOS that's `~/Library/Application Support/com.gurgurich.agentmanager/agent-manager.sqlite`.
+
+```sql
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY,             -- our uuid v4
+  title TEXT NOT NULL,
+  cwd TEXT NOT NULL,
+  model TEXT NOT NULL,
+  sdk_session_id TEXT,             -- last SDK session id; null until first turn completes
+  created_at INTEGER NOT NULL,     -- ms since epoch
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE messages (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,              -- 'user' | 'assistant' | 'system' | 'result' | 'other'
+  content_json TEXT NOT NULL,      -- raw SDK message JSON; user-typed messages use {"type":"user_text","text":"..."}
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX idx_messages_session ON messages(session_id, created_at);
+
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+```
+
+`content_json` schema is intentionally raw SDK message: the frontend
+decodes blocks (`text`, `tool_use`, `tool_result`) for rendering, so we
+have full fidelity without versioning a custom schema.
+
+---
+
+## Tauri commands (exact names — frontend `invoke()` keys)
+
+Defined in `src-tauri/src/commands.rs`, registered in `src-tauri/src/lib.rs`.
+
+| Command              | Args                                          | Returns              |
+| -------------------- | --------------------------------------------- | -------------------- |
+| `create_session`     | `{ input: { title?, cwd, model? } }`          | `Session`            |
+| `list_sessions`      | —                                             | `Session[]`          |
+| `get_session`        | `{ id }`                                      | `Session \| null`    |
+| `delete_session`     | `{ id }`                                      | `void`               |
+| `rename_session`     | `{ id, title }`                               | `void`               |
+| `list_messages`      | `{ sessionId }`                               | `Message[]`          |
+| `send_prompt`        | `{ sessionId, prompt }`                       | `void` (async; events follow) |
+| `interrupt_session`  | `{ sessionId }`                               | `void`               |
+| `is_session_running` | `{ sessionId }`                               | `boolean`            |
+| `has_api_key`        | —                                             | `{ has_key: bool }`  |
+| `set_api_key`        | `{ value }`                                   | `void`               |
+| `clear_api_key`      | —                                             | `void`               |
+
+> **Tauri arg-name gotcha:** Tauri converts Rust `snake_case` argument
+> names to JS `camelCase` automatically. That is why the frontend passes
+> `sessionId` while Rust signatures use `session_id`. `create_session`
+> takes a single struct named `input`, so the frontend wraps the form data
+> as `{ input: { ... } }` — keep that wrapping.
+
+---
+
+## Frontend events (Rust → React)
+
+Single channel: event name `agent:event`, payload:
+
+```ts
+{ session_id: string, kind: AgentEventKind, data: any }
+```
+
+Kinds (see `src/types.ts` and `src/components/Chat.tsx`):
+
+- `user_message` — `{ type:"user_text", text }`. Emitted synchronously when
+  `send_prompt` persists the user's prompt, before the sidecar boots.
+- `sdk_session` — `{ sdkSessionId }`. Emitted on first-turn `system/init`.
+  Triggers a sidebar refresh so the session can be resumed later.
+- `message` — full SDK message object. The frontend appends a synthetic
+  `Message` row immediately (negative `id` so it doesn't collide with DB
+  ids) — **note**: the same message will also exist in the DB after the
+  turn ends, so the next `listMessages()` call replaces the synthetic
+  rows. Don't try to dedupe; just `setMessages([])` then refetch on
+  session switch (already done in `Chat.tsx`).
+- `error` — `{ error }`. Surface in a banner; sets running=false.
+- `done` — `{ code, stderr }`. Sets running=false; triggers refresh.
+
+---
+
+## Build / run cheat sheet
+
+Prereqs (dev machine only — end users only run the bundled binary):
+
+- Rust (rustup, stable) — `~$HOME/.cargo/env`
+- Bun — `~$HOME/.bun/bin`
 
 ```bash
+# First-time
 bun install
-cd sidecar && bun install && cd ..
-bun run build:sidecar         # produces src-tauri/binaries/agent-sidecar-<triple>
-bun run tauri:dev             # dev server + Tauri window
+(cd sidecar && bun install)
+bun run build:sidecar           # writes src-tauri/binaries/agent-sidecar-<triple>
+
+# Dev loop
+bun run tauri:dev               # runs build:sidecar then `tauri dev`
+
+# Verify only (fast)
+(cd src-tauri && cargo check)
+bunx tsc --noEmit
+(cd sidecar && bunx tsc --noEmit)
+
+# Release bundle
+bun run build:sidecar
+bun run tauri:build             # output in src-tauri/target/release/bundle/
 ```
 
-Set the API key once via the in-app Settings dialog (stored in the OS
-keychain under service `com.gurgurich.agentmanager`).
+The `package.json` scripts:
 
-## Important conventions
+- `dev` — vite only
+- `build` — `tsc && vite build`
+- `build:sidecar` — `cd sidecar && bun run build` (which runs `bun run build.ts`)
+- `build:all` — sidecar then frontend (used by `tauri.conf.json`'s `beforeBuildCommand`)
+- `tauri:dev` — sidecar then `tauri dev`
+- `tauri:build` — `tauri build`
 
-- **Permission mode is `bypassPermissions`** in the sidecar. The agent can
-  edit files, run bash, etc. without prompting. The user's `cwd` choice in
-  `NewSessionDialog` is the only gate. Add per-session toggle later if
-  needed.
-- **One sidecar process per turn.** Simpler than streaming-input mode and
-  works fine for the chat UX. Interrupt = `child.kill()`.
-- **Each commit must keep `CLAUDE.md` and `README.md` accurate.** Update
-  both when architecture, IPC, schema, or dev workflow changes.
+---
+
+## Sidecar binary naming
+
+Tauri's `externalBin` requires the binary name to be exactly
+`<configured-name>-<rustc-host-triple>[.exe]`. The configured name in
+`tauri.conf.json` is `binaries/agent-sidecar`, so the file lands as e.g.
+`src-tauri/binaries/agent-sidecar-aarch64-apple-darwin`. `sidecar/build.ts`
+auto-detects the host triple via `rustc -vV`. Don't hard-code triples.
+
+For multi-arch macOS builds (Intel + Apple Silicon), build twice on each
+host or use `cargo install --target` cross-compilation; not yet wired up.
+
+---
+
+## Auth
+
+API key is stored via the `keyring` crate:
+
+- macOS: Keychain Services, generic password
+- Windows: Credential Manager
+- Linux: Secret Service
+
+Service: `com.gurgurich.agentmanager`, account/key: `anthropic_api_key`.
+Read on every `send_prompt`; passed to sidecar as `ANTHROPIC_API_KEY` env.
+Never logged; never sent to the frontend.
+
+The SDK accepts `ANTHROPIC_API_KEY` natively. No subscription needed.
+
+---
+
+## Permission model (important)
+
+The sidecar invokes the SDK with:
+
+```ts
+permissionMode: "bypassPermissions"
+systemPrompt: { type: "preset", preset: "claude_code" }
+```
+
+So the agent **will edit files and run bash inside the cwd without
+prompting**. The user's only gate is the directory picker in
+`NewSessionDialog`. Document this clearly in any UI changes.
+
+If you add a per-session toggle later, plumb it through:
+1. `sessions` table — new column `permission_mode TEXT NOT NULL DEFAULT 'bypassPermissions'`
+2. `Session` struct + types.ts
+3. `NewSessionDialog` UI
+4. Pass through to sidecar via a new `--permission-mode` arg
+5. Default to `acceptEdits` or `default` for the safer mode
+
+---
+
+## Common pitfalls
+
+- **Capability JSON for `shell:`**: must use the object form
+  `{ "identifier": "shell:allow-spawn", "allow": [{ "name": "binaries/agent-sidecar", "sidecar": true, "args": true }] }`. Plain
+  `"shell:allow-spawn"` won't pass schema validation. Same for
+  `allow-stdin-write` and `allow-kill`.
+- **Tauri arg case** (see Tauri commands table): Rust `session_id` ↔ JS
+  `sessionId`. Forgetting this causes silent "missing argument" errors.
+- **Don't double-write `main.tsx`/`App.css`**: the scaffold ships
+  `App.css` and `assets/react.svg` — deleted. New styles live in
+  `src/styles.css`.
+- **Sidecar TS strict types**: the SDK types for individual content
+  blocks are union-heavy. The current `MessageItem.tsx` uses a relaxed
+  `ContentBlock` with optional fields and `any` for `input`/`content` —
+  fine, but if you tighten types, expect a lot of narrowing.
+- **`sidecar/src/index.ts` reads stdin lazily**: it `await`s the first
+  newline. Rust writes the JSON line *after* `spawn()`. If you ever need
+  to send more than one line of input, you must change the read loop —
+  current code returns after the first `\n`.
+- **Resume id only updates on `system/init`**: if a turn errors before
+  `system/init`, no `sdk_session_id` is captured. Subsequent turns will
+  still work (they just start a fresh SDK session, losing context). The
+  user-typed messages are still in `messages` so the chat history isn't
+  lost from the user's view, only from the SDK's memory.
+- **Per-platform binaries are gitignored**: another dev cloning the repo
+  must `bun run build:sidecar` before `tauri dev` will succeed.
+
+---
+
+## Debugging the sidecar standalone
+
+```bash
+cd sidecar
+ANTHROPIC_API_KEY=sk-ant-... bun run src/index.ts \
+  --cwd "$(pwd)" --model claude-sonnet-4-6 <<<'{"prompt":"hello, what is 2+2?"}'
+```
+
+You'll see the JSON event stream on stdout. Useful for isolating
+SDK/network/auth issues from Tauri/IPC issues.
+
+---
 
 ## Cross-platform status
 
-- **macOS:** primary target, working.
-- **Windows:** code is intended to be portable (no macOS-only crates beyond
-  what Tauri pulls in). Untested. Build expected to work via `bun run
-  build:sidecar` (Bun + Rust required) followed by `bun run tauri:build`.
-  Verify and document any divergences when first built on Windows.
-- **Linux:** not a stated requirement; should work given Tauri + keyring +
-  rusqlite all support it, but unverified.
+| Platform | Status                    |
+| -------- | ------------------------- |
+| macOS    | Working (primary target)  |
+| Windows  | Untested. No platform-specific code in our crates; deps support Windows. Build: `bun run build:sidecar && bun run tauri:build` should work. Verify and update this table on first build. |
+| Linux    | Unverified, expected to work. |
 
-## Things that are intentionally out of scope (for now)
+When verifying Windows: pay attention to (a) sidecar binary naming
+including `.exe`, (b) keyring backend (Credential Manager), (c) any path
+separators in the cwd picker output.
 
-- Streaming-input multi-turn within one sidecar process — single-shot per
-  turn is simpler and covers the chat use case.
-- MCP server configuration UI — the SDK supports it; add later when needed.
-- Per-session permission gates — `bypassPermissions` for now.
+---
+
+## Things intentionally out of scope (until asked)
+
+- Streaming-input multi-turn within one sidecar process (single-shot per
+  turn is simpler; resume covers continuity).
+- MCP server configuration UI.
+- Per-session permission gates (currently `bypassPermissions`).
 - Custom tool plugins, slash commands, hook configuration.
+- Multi-arch macOS builds (Intel + Apple Silicon universal binary).
+- Auto-update / signing / notarization.
+
+---
+
+## Repo conventions
+
+- **Update `CLAUDE.md` and `README.md` in every commit** that changes
+  architecture, IPC, schema, command names, dev workflow, or the TODO
+  surface area. Owner-imposed rule.
+- **Commits are squashed-style narrative**: subject is short, body is
+  1–2 short paragraphs explaining why and the user-visible change.
+- **No `.unwrap()` in production paths** — use `anyhow` / `?` and map
+  to `String` at the Tauri command boundary (see
+  `commands::err_to_string`). Setup-time `expect()` in `lib.rs::setup`
+  is OK because failure there means the app can't start anyway.
+- **No comments unless the WHY is non-obvious.** The codebase relies on
+  named identifiers and this file for context.
+- **Don't introduce a UI framework.** Hand-rolled CSS in
+  `src/styles.css` is the entire styling system. Adding Tailwind / MUI /
+  etc. is a larger discussion.
