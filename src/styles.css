@@ -281,6 +281,156 @@ input:focus, textarea:focus, select:focus {
 .modal .row .picker input { flex: 1; }
 .modal .actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 16px; }
 
+.workspace {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.workspace .main {
+  flex: 1;
+  min-width: 0;
+}
+
+.explorer {
+  width: 420px;
+  min-width: 280px;
+  border-left: 1px solid var(--border);
+  background: var(--bg-elev);
+  display: flex;
+  flex-direction: column;
+}
+.explorer-header {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  font-weight: 600;
+}
+.explorer-tree {
+  flex: 0 0 40%;
+  overflow-y: auto;
+  border-bottom: 1px solid var(--border);
+  padding: 4px 0;
+}
+.explorer-divider {
+  height: 0;
+}
+.explorer-viewer {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.explorer-viewer .code-viewer {
+  flex: 1;
+  min-height: 0;
+}
+
+.file-tree {
+  font-size: 13px;
+}
+.file-tree-error {
+  padding: 8px 12px;
+  color: var(--error);
+  font-size: 12px;
+}
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+}
+.tree-row:hover {
+  background: var(--bg-elev-2);
+}
+.tree-row.selected {
+  background: var(--bg-elev-2);
+  color: var(--accent);
+}
+.tree-caret {
+  display: inline-block;
+  width: 12px;
+  color: var(--text-faint);
+  font-size: 10px;
+}
+.tree-icon {
+  font-size: 12px;
+}
+.tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.code-viewer {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 0;
+}
+.code-viewer.empty {
+  align-items: center;
+  justify-content: center;
+  color: var(--text-faint);
+  font-size: 13px;
+  padding: 20px;
+}
+.code-viewer-header {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+.code-viewer-path {
+  flex: 1;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.code-viewer-meta {
+  color: var(--text-faint);
+}
+.code-viewer-error {
+  padding: 12px;
+  color: var(--error);
+  font-size: 12px;
+}
+.code-viewer-body {
+  flex: 1;
+  overflow: auto;
+  background: var(--bg);
+}
+.code-pre {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.code-line {
+  display: flex;
+}
+.code-gutter {
+  display: inline-block;
+  width: 44px;
+  flex-shrink: 0;
+  padding: 0 8px;
+  text-align: right;
+  color: var(--text-faint);
+  user-select: none;
+  border-right: 1px solid var(--border);
+}
+.code-text {
+  padding: 0 12px;
+  white-space: pre;
+}
+
 .banner {
   background: #3a2a1a;
   border-bottom: 1px solid #6a4a2a;

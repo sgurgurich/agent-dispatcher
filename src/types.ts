@@ -29,6 +29,19 @@ export interface AgentEvent {
   data: any;
 }
 
+export interface DirEntry {
+  name: string;
+  path: string;
+  is_dir: boolean;
+}
+
+export interface FileContent {
+  path: string;
+  content: string;
+  size: number;
+  truncated: boolean;
+}
+
 export const MODELS = [
   { id: "claude-opus-4-7", label: "Opus 4.7" },
   { id: "claude-sonnet-4-6", label: "Sonnet 4.6" },

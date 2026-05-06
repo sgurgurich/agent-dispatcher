@@ -1,9 +1,29 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 
 interface Args {
   cwd: string;
   model: string;
   resume?: string;
+}
+
+function resolveClaudeCli(): string | undefined {
+  const fromEnv = process.env.CLAUDE_CODE_EXECUTABLE;
+  if (fromEnv && existsSync(fromEnv)) return fromEnv;
+
+  const home = process.env.HOME ?? "";
+  const candidates = [
+    home && join(home, ".local/bin/claude"),
+    home && join(home, ".claude/local/claude"),
+    "/opt/homebrew/bin/claude",
+    "/usr/local/bin/claude",
+    "/usr/bin/claude",
+  ].filter(Boolean) as string[];
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  return undefined;
 }
 
 function parseArgs(argv: string[]): Args {
@@ -48,6 +68,7 @@ async function main(): Promise<void> {
   const { prompt } = JSON.parse(line) as { prompt: string };
 
   try {
+    const pathToClaudeCodeExecutable = resolveClaudeCli();
     const iterator = query({
       prompt,
       options: {
@@ -56,6 +77,7 @@ async function main(): Promise<void> {
         resume: args.resume,
         permissionMode: "bypassPermissions",
         systemPrompt: { type: "preset", preset: "claude_code" },
+        ...(pathToClaudeCodeExecutable ? { pathToClaudeCodeExecutable } : {}),
       },
     });
 

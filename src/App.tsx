@@ -3,6 +3,7 @@ import "./styles.css";
 import { getAuthStatus, listSessions } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { Chat } from "./components/Chat";
+import { Explorer } from "./components/Explorer";
 import { NewSessionDialog } from "./components/NewSessionDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import type { Session } from "./types";
@@ -53,7 +54,10 @@ function App() {
           </div>
         )}
         {active ? (
-          <Chat session={active} onSessionUpdated={refresh} />
+          <div className="workspace">
+            <Chat session={active} onSessionUpdated={refresh} />
+            <Explorer session={active} />
+          </div>
         ) : (
           <div className="empty">
             <div>No session selected.</div>

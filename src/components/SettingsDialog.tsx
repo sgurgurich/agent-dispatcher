@@ -164,8 +164,11 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             <div style={{ fontSize: 12, color: "var(--text-faint)" }}>{importInfo}</div>
           )}
           <div style={{ fontSize: 12, color: "var(--text-faint)" }}>
-            Reads <code>~/.claude/.credentials.json</code>. If your token is expired, run{" "}
-            <code>claude</code> in a terminal first to refresh it, then re-import.
+            Reads the OS keychain entry Claude Code stores after sign-in
+            (service <code>Claude Code-credentials</code>), or
+            <code> ~/.claude/.credentials.json</code> on older installs. If
+            your token is expired, run <code>claude</code> in a terminal to
+            refresh, then re-import.
           </div>
           <input
             type="password"

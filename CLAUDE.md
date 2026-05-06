@@ -70,6 +70,9 @@ src/                        React + TS frontend
     MessageItem.tsx         renders user_text / assistant / tool_use / tool_result / system / result
     NewSessionDialog.tsx    title, cwd picker, model dropdown
     SettingsDialog.tsx      API key set/clear (keychain-backed)
+    Explorer.tsx            right-pane file browser + code viewer for the active session
+    FileTree.tsx            lazy-loaded recursive directory tree, scoped to session cwd
+    CodeViewer.tsx          read-only text viewer with line gutter; rejects binary; 2 MB cap
 
 src-tauri/                  Rust backend (Tauri 2)
   Cargo.toml                deps: tauri 2, rusqlite (bundled), keyring 3 (with `apple-native` + `windows-native` + `linux-native-sync-persistent` features — without these the crate falls back to a no-op mock backend that silently drops writes), tokio, parking_lot, chrono, uuid, anyhow, thiserror, dirs
@@ -82,16 +85,17 @@ src-tauri/                  Rust backend (Tauri 2)
     models.rs               Session, Message structs (serde)
     db.rs                   open(path), migrations, CRUD; Mutex<Connection> wrapped in Arc
     keychain.rs             generic get/set/clear over named slots; constants: API_KEY, OAUTH_TOKEN, AUTH_MODE
-    oauth.rs                import_from_claude_cli — parse ~/.claude/.credentials.json
+    oauth.rs                import_from_claude_cli — read OS keyring (service "Claude Code-credentials") then fall back to ~/.claude/.credentials.json
+    fs.rs                   sandboxed read_dir/read_file scoped to a session's cwd (rejects path escapes; 2 MB cap; binary-byte detection)
     agent.rs                AgentManager (HashMap<session_id, CommandChild>); send_prompt spawns sidecar, parses stdout JSON-lines, persists+emits
-    commands.rs             #[tauri::command] handlers; thin glue around db/agent/keychain
+    commands.rs             #[tauri::command] handlers; thin glue around db/agent/keychain/fs
 
   binaries/                 sidecar binaries land here (gitignored)
                             naming: agent-sidecar-<rustc-host-triple>[.exe]
 
 sidecar/                    Bun TypeScript sidecar
   package.json              deps: @anthropic-ai/claude-agent-sdk
-  src/index.ts              parseArgs -> readFirstJsonLine -> query() -> stream messages
+  src/index.ts              parseArgs -> readFirstJsonLine -> resolveClaudeCli -> query() -> stream messages
   build.ts                  invokes `bun build --compile` with target-triple suffix
 ```
 
@@ -187,6 +191,8 @@ Defined in `src-tauri/src/commands.rs`, registered in `src-tauri/src/lib.rs`.
 | `set_oauth_token`    | `{ value }`                                   | `void`               |
 | `clear_oauth_token`  | —                                             | `void`               |
 | `import_claude_cli_token` | —                                        | `{ access_token, expires_at, subscription_type }` (also writes to keychain) |
+| `read_dir`           | `{ sessionId, path }`                         | `DirEntry[]` (sandboxed to session cwd; skips `.git`/`node_modules`/`.DS_Store`) |
+| `read_file`          | `{ sessionId, path }`                         | `FileContent` (text only; 2 MB cap; null-byte → binary error) |
 
 > **Tauri arg-name gotcha:** Tauri converts Rust `snake_case` argument
 > names to JS `camelCase` automatically. That is why the frontend passes
@@ -229,12 +235,15 @@ Prereqs (dev machine only — end users only run the bundled binary):
 - Bun — `~$HOME/.bun/bin`
 
 ```bash
-# First-time
+# Single command — works from main checkout OR any worktree.
+# (Re)installs deps if missing, kills any prior dev process across
+# worktrees, rebuilds the sidecar, then `tauri:dev`.
+./scripts/dev.sh
+
+# Manual equivalents:
 bun install
 (cd sidecar && bun install)
 bun run build:sidecar           # writes src-tauri/binaries/agent-sidecar-<triple>
-
-# Dev loop
 bun run tauri:dev               # runs build:sidecar then `tauri dev`
 
 # Verify only (fast)
@@ -287,11 +296,20 @@ Read on every `send_prompt`; passed to the sidecar as **either**
 `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` based on `auth_mode`. Never
 logged; never sent to the frontend.
 
-**OAuth import (`oauth.rs`):** `import_claude_cli_token` reads
-`~/.claude/.credentials.json` (the Claude Code CLI's credential store),
-extracts `claudeAiOauth.accessToken`, and writes it into the keychain. The
-imported value is a snapshot — Claude Code refreshes its own file on use, so
-when the saved token expires, run `claude` once to refresh and re-import.
+**OAuth import (`oauth.rs`):** `import_claude_cli_token` looks up the
+Claude Code CLI's credentials in two places, in order:
+
+1. **OS keyring** — service `Claude Code-credentials`, account = current OS
+   username (`$USER` / `$USERNAME` / `$LOGNAME`). On macOS this is the
+   default for recent Claude Code versions. Stored value has the same
+   `{"claudeAiOauth": {...}}` JSON shape as the file.
+2. **`~/.claude/.credentials.json`** — older fallback for installs that
+   never migrated to the OS keychain.
+
+The extracted `claudeAiOauth.accessToken` is written to our own keychain
+slot (`claude_code_oauth_token`). The imported value is a snapshot — Claude
+Code refreshes its own credentials on use, so when the saved token expires,
+run `claude` once to refresh and re-import.
 
 The Agent SDK accepts either credential natively; the sidecar does not branch.
 
@@ -338,6 +356,15 @@ If you add a per-session toggle later, plumb it through:
   newline. Rust writes the JSON line *after* `spawn()`. If you ever need
   to send more than one line of input, you must change the read loop —
   current code returns after the first `\n`.
+- **Claude CLI binary lookup**: the Agent SDK spawns the official Claude
+  Code CLI under the hood. `bun build --compile` doesn't bundle the
+  optional `@anthropic-ai/claude-code-<platform>` package, so the sidecar
+  resolves a host-installed `claude` at runtime via `resolveClaudeCli()`
+  (env `CLAUDE_CODE_EXECUTABLE`, then `~/.local/bin/claude`,
+  `~/.claude/local/claude`, `/opt/homebrew/bin/claude`,
+  `/usr/local/bin/claude`, `/usr/bin/claude`) and passes it as
+  `options.pathToClaudeCodeExecutable`. If none exists, the SDK errors
+  with "Native CLI binary for &lt;triple&gt; not found".
 - **Resume id only updates on `system/init`**: if a turn errors before
   `system/init`, no `sdk_session_id` is captured. Subsequent turns will
   still work (they just start a fresh SDK session, losing context). The
@@ -392,6 +419,10 @@ separators in the cwd picker output.
 - **Update `CLAUDE.md` and `README.md` in every commit** that changes
   architecture, IPC, schema, command names, dev workflow, or the TODO
   surface area. Owner-imposed rule.
+- **Keep `scripts/dev.sh` in sync with new build steps.** It's the
+  one-command launcher (and the one we point users at). When you add a
+  new generated artifact, dep, or build phase, add it to the script so
+  the next handoff still gets a working app from `./scripts/dev.sh`.
 - **Commits are squashed-style narrative**: subject is short, body is
   1–2 short paragraphs explaining why and the user-visible change.
 - **No `.unwrap()` in production paths** — use `anyhow` / `?` and map

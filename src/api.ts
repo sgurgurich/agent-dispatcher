@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AgentEvent, Message, Session } from "./types";
+import type { AgentEvent, DirEntry, FileContent, Message, Session } from "./types";
 
 export async function listSessions(): Promise<Session[]> {
   return invoke("list_sessions");
@@ -83,6 +83,14 @@ export async function clearOauthToken(): Promise<void> {
 
 export async function importClaudeCliToken(): Promise<ImportedToken> {
   return invoke("import_claude_cli_token");
+}
+
+export async function readDir(sessionId: string, path: string): Promise<DirEntry[]> {
+  return invoke("read_dir", { sessionId, path });
+}
+
+export async function readFile(sessionId: string, path: string): Promise<FileContent> {
+  return invoke("read_file", { sessionId, path });
 }
 
 export async function pickDirectory(): Promise<string | null> {

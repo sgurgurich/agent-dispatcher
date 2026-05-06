@@ -3,6 +3,7 @@ use tauri::{AppHandle, State};
 
 use crate::agent::{self, SharedAgent};
 use crate::db::Db;
+use crate::fs as agent_fs;
 use crate::keychain;
 use crate::models::{Message, Session};
 use crate::oauth;
@@ -142,4 +143,22 @@ pub fn import_claude_cli_token() -> Result<oauth::ImportedToken, String> {
     let imported = oauth::import_from_claude_cli().map_err(err_to_string)?;
     keychain::set(keychain::OAUTH_TOKEN, &imported.access_token).map_err(err_to_string)?;
     Ok(imported)
+}
+
+#[tauri::command]
+pub fn read_dir(
+    db: State<Db>,
+    session_id: String,
+    path: String,
+) -> Result<Vec<agent_fs::DirEntry>, String> {
+    agent_fs::read_dir(db.inner(), &session_id, &path).map_err(err_to_string)
+}
+
+#[tauri::command]
+pub fn read_file(
+    db: State<Db>,
+    session_id: String,
+    path: String,
+) -> Result<agent_fs::FileContent, String> {
+    agent_fs::read_file(db.inner(), &session_id, &path).map_err(err_to_string)
 }

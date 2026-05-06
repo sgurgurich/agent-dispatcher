@@ -1,6 +1,7 @@
 mod agent;
 mod commands;
 mod db;
+mod fs;
 mod keychain;
 mod models;
 mod oauth;
@@ -45,6 +46,8 @@ pub fn run() {
             commands::set_oauth_token,
             commands::clear_oauth_token,
             commands::import_claude_cli_token,
+            commands::read_dir,
+            commands::read_file,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
