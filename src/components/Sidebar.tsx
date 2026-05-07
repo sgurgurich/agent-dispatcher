@@ -2,17 +2,17 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import {
   createFolder,
   deleteFolder as apiDeleteFolder,
-  deleteSession as apiDeleteSession,
-  moveSessionToFolder,
+  deleteProject as apiDeleteProject,
+  moveProjectToFolder,
   renameFolder,
-  renameSession,
-  reorderSessionsInFolder,
+  renameProject,
+  reorderProjectsInFolder,
 } from "../api";
-import type { Folder, Session } from "../types";
+import type { Folder, Project } from "../types";
 import { DragHandle } from "./PanelLayout";
 
 interface Props {
-  sessions: Session[];
+  projects: Project[];
   folders: Folder[];
   activeId: string | null;
   onSelect: (id: string) => void;
@@ -31,7 +31,7 @@ interface DropTarget {
 const COLLAPSED_KEY = "agent-manager:collapsed-folders";
 
 export function Sidebar({
-  sessions,
+  projects,
   folders,
   activeId,
   onSelect,
@@ -39,15 +39,15 @@ export function Sidebar({
   onDataChanged,
 }: Props) {
   const [collapsed, setCollapsed] = useState<Set<string>>(() => loadCollapsed());
-  const [editingSession, setEditingSession] = useState<string | null>(null);
+  const [editingProject, setEditingProject] = useState<string | null>(null);
   const [editingFolder, setEditingFolder] = useState<string | null>(null);
   const [creatingFolder, setCreatingFolder] = useState(false);
-  const [draggingSessionId, setDraggingSessionId] = useState<string | null>(null);
+  const [draggingProjectId, setDraggingProjectId] = useState<string | null>(null);
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null);
 
   const dragRef = useRef<string | null>(null);
   const dropTargetRef = useRef<DropTarget | null>(null);
-  dragRef.current = draggingSessionId;
+  dragRef.current = draggingProjectId;
   dropTargetRef.current = dropTarget;
 
   useEffect(() => {
@@ -58,7 +58,7 @@ export function Sidebar({
     }
   }, [collapsed]);
 
-  const grouped = useMemo(() => groupSessions(sessions, folders), [sessions, folders]);
+  const grouped = useMemo(() => groupProjects(projects, folders), [projects, folders]);
 
   function toggleFolder(id: string) {
     setCollapsed((prev) => {
@@ -69,17 +69,17 @@ export function Sidebar({
     });
   }
 
-  async function handleRenameSession(id: string, newTitle: string) {
-    setEditingSession(null);
-    const trimmed = newTitle.trim();
+  async function handleRenameProject(id: string, newName: string) {
+    setEditingProject(null);
+    const trimmed = newName.trim();
     if (!trimmed) return;
-    await renameSession(id, trimmed);
+    await renameProject(id, trimmed);
     onDataChanged();
   }
 
-  async function handleDeleteSession(s: Session) {
-    if (!confirm(`Delete session "${s.title}"? This can't be undone.`)) return;
-    await apiDeleteSession(s.id);
+  async function handleDeleteProject(p: Project) {
+    if (!confirm(`Delete project "${p.name}"? All agents and chat history will be removed.`)) return;
+    await apiDeleteProject(p.id);
     onDataChanged();
   }
 
@@ -92,7 +92,7 @@ export function Sidebar({
   }
 
   async function handleDeleteFolder(f: Folder) {
-    if (!confirm(`Delete folder "${f.name}"? Sessions in it will move to Ungrouped.`)) return;
+    if (!confirm(`Delete folder "${f.name}"? Projects in it will move to Ungrouped.`)) return;
     await apiDeleteFolder(f.id);
     onDataChanged();
   }
@@ -105,9 +105,9 @@ export function Sidebar({
     onDataChanged();
   }
 
-  function startDrag(sessionId: string, ev: ReactPointerEvent) {
+  function startDrag(projectId: string, ev: ReactPointerEvent) {
     ev.preventDefault();
-    setDraggingSessionId(sessionId);
+    setDraggingProjectId(projectId);
     document.body.style.userSelect = "none";
     document.body.style.cursor = "grabbing";
 
@@ -134,10 +134,10 @@ export function Sidebar({
       cleanup();
       const dragged = dragRef.current;
       const tgt = dropTargetRef.current;
-      setDraggingSessionId(null);
+      setDraggingProjectId(null);
       setDropTarget(null);
       if (!dragged || !tgt) return;
-      await commitDrop(dragged, tgt, sessions, onDataChanged);
+      await commitDrop(dragged, tgt, projects, onDataChanged);
     };
 
     document.addEventListener("pointermove", onMove);
@@ -150,7 +150,7 @@ export function Sidebar({
     <aside className="sidebar">
       <div className="sidebar-header">
         <DragHandle panelId="sidebar" />
-        <div className="sidebar-title">Agent Manager</div>
+        <div className="sidebar-title">Projects</div>
         <button
           className="ghost icon-btn"
           title="New folder"
@@ -160,7 +160,7 @@ export function Sidebar({
         </button>
         <button className="primary" onClick={onNew}>+ New</button>
       </div>
-      <div className={"session-list" + (draggingSessionId ? " dragging-active" : "")}>
+      <div className={"session-list" + (draggingProjectId ? " dragging-active" : "")}>
         {creatingFolder && (
           <InlineInput
             placeholder="New folder name"
@@ -170,39 +170,39 @@ export function Sidebar({
         )}
         <FolderSection
           folder={null}
-          sessions={grouped.ungrouped}
+          projects={grouped.ungrouped}
           activeId={activeId}
           collapsed={collapsed.has("__ungrouped__")}
           onToggle={() => toggleFolder("__ungrouped__")}
           onSelect={onSelect}
           startDrag={startDrag}
-          draggingSessionId={draggingSessionId}
+          draggingProjectId={draggingProjectId}
           dropTarget={dropTarget}
-          editingSession={editingSession}
-          setEditingSession={setEditingSession}
-          handleRenameSession={handleRenameSession}
-          handleDeleteSession={handleDeleteSession}
+          editingProject={editingProject}
+          setEditingProject={setEditingProject}
+          handleRenameProject={handleRenameProject}
+          handleDeleteProject={handleDeleteProject}
           editingFolder={editingFolder}
           setEditingFolder={setEditingFolder}
           handleRenameFolder={handleRenameFolder}
           handleDeleteFolder={handleDeleteFolder}
         />
-        {grouped.folders.map(({ folder, sessions: folderSessions }) => (
+        {grouped.folders.map(({ folder, projects: folderProjects }) => (
           <FolderSection
             key={folder.id}
             folder={folder}
-            sessions={folderSessions}
+            projects={folderProjects}
             activeId={activeId}
             collapsed={collapsed.has(folder.id)}
             onToggle={() => toggleFolder(folder.id)}
             onSelect={onSelect}
             startDrag={startDrag}
-            draggingSessionId={draggingSessionId}
+            draggingProjectId={draggingProjectId}
             dropTarget={dropTarget}
-            editingSession={editingSession}
-            setEditingSession={setEditingSession}
-            handleRenameSession={handleRenameSession}
-            handleDeleteSession={handleDeleteSession}
+            editingProject={editingProject}
+            setEditingProject={setEditingProject}
+            handleRenameProject={handleRenameProject}
+            handleDeleteProject={handleDeleteProject}
             editingFolder={editingFolder}
             setEditingFolder={setEditingFolder}
             handleRenameFolder={handleRenameFolder}
@@ -211,7 +211,7 @@ export function Sidebar({
         ))}
         {grouped.ungrouped.length === 0 && grouped.folders.length === 0 && !creatingFolder && (
           <div className="sidebar-empty">
-            No sessions yet. Click "+ New" to create one.
+            No projects yet. Click "+ New" to create one.
           </div>
         )}
       </div>
@@ -221,18 +221,18 @@ export function Sidebar({
 
 interface SectionProps {
   folder: Folder | null;
-  sessions: Session[];
+  projects: Project[];
   activeId: string | null;
   collapsed: boolean;
   onToggle: () => void;
   onSelect: (id: string) => void;
   startDrag: (id: string, ev: ReactPointerEvent) => void;
-  draggingSessionId: string | null;
+  draggingProjectId: string | null;
   dropTarget: DropTarget | null;
-  editingSession: string | null;
-  setEditingSession: (id: string | null) => void;
-  handleRenameSession: (id: string, newTitle: string) => Promise<void>;
-  handleDeleteSession: (s: Session) => Promise<void>;
+  editingProject: string | null;
+  setEditingProject: (id: string | null) => void;
+  handleRenameProject: (id: string, newName: string) => Promise<void>;
+  handleDeleteProject: (p: Project) => Promise<void>;
   editingFolder: string | null;
   setEditingFolder: (id: string | null) => void;
   handleRenameFolder: (id: string, name: string) => Promise<void>;
@@ -241,18 +241,18 @@ interface SectionProps {
 
 function FolderSection({
   folder,
-  sessions,
+  projects,
   activeId,
   collapsed,
   onToggle,
   onSelect,
   startDrag,
-  draggingSessionId,
+  draggingProjectId,
   dropTarget,
-  editingSession,
-  setEditingSession,
-  handleRenameSession,
-  handleDeleteSession,
+  editingProject,
+  setEditingProject,
+  handleRenameProject,
+  handleDeleteProject,
   editingFolder,
   setEditingFolder,
   handleRenameFolder,
@@ -289,7 +289,7 @@ function FolderSection({
             {folder ? folder.name : "Ungrouped"}
           </span>
         )}
-        <span className="folder-count">{sessions.length}</span>
+        <span className="folder-count">{projects.length}</span>
         {folder && (
           <button
             className="ghost icon-btn folder-delete"
@@ -305,42 +305,41 @@ function FolderSection({
       </div>
       {!collapsed && (
         <div className="folder-sessions">
-          {sessions.map((s, idx) => {
+          {projects.map((p, idx) => {
             const isFirstWithDropAbove =
               dropTarget?.kind === "between" &&
               dropTarget.folderId === folderId &&
-              dropTarget.beforeId === s.id;
+              dropTarget.beforeId === p.id;
             return (
-              <div key={s.id}>
+              <div key={p.id}>
                 {isFirstWithDropAbove && idx === 0 && <DropIndicator />}
-                {!isFirstWithDropAbove && idx > 0 && false}
-                <SessionRow
-                  session={s}
-                  active={activeId === s.id}
-                  dragging={draggingSessionId === s.id}
+                <ProjectRow
+                  project={p}
+                  active={activeId === p.id}
+                  dragging={draggingProjectId === p.id}
                   showDropAbove={
                     dropTarget?.kind === "between" &&
                     dropTarget.folderId === folderId &&
-                    dropTarget.beforeId === s.id
+                    dropTarget.beforeId === p.id
                   }
-                  editing={editingSession === s.id}
-                  onSelect={() => onSelect(s.id)}
-                  onStartRename={() => setEditingSession(s.id)}
-                  onCommitRename={(name) => handleRenameSession(s.id, name)}
-                  onCancelRename={() => setEditingSession(null)}
-                  onDelete={() => handleDeleteSession(s)}
-                  onPointerDown={(e) => startDrag(s.id, e)}
+                  editing={editingProject === p.id}
+                  onSelect={() => onSelect(p.id)}
+                  onStartRename={() => setEditingProject(p.id)}
+                  onCommitRename={(name) => handleRenameProject(p.id, name)}
+                  onCancelRename={() => setEditingProject(null)}
+                  onDelete={() => handleDeleteProject(p)}
+                  onPointerDown={(e) => startDrag(p.id, e)}
                 />
               </div>
             );
           })}
           {isFolderDropEnd && <DropIndicator />}
-          {sessions.length === 0 && (
+          {projects.length === 0 && (
             <div
               className={"folder-empty" + (headerHighlight ? " drop-target" : "")}
               data-folder-empty={folderId ?? "__ungrouped__"}
             >
-              {folder ? "Empty" : "No ungrouped sessions"}
+              {folder ? "Empty" : "No ungrouped projects"}
             </div>
           )}
         </div>
@@ -349,8 +348,8 @@ function FolderSection({
   );
 }
 
-interface SessionRowProps {
-  session: Session;
+interface ProjectRowProps {
+  project: Project;
   active: boolean;
   dragging: boolean;
   showDropAbove: boolean;
@@ -363,7 +362,7 @@ interface SessionRowProps {
   onPointerDown: (e: ReactPointerEvent) => void;
 }
 
-function SessionRow(p: SessionRowProps) {
+function ProjectRow(p: ProjectRowProps) {
   return (
     <div
       className={
@@ -371,7 +370,7 @@ function SessionRow(p: SessionRowProps) {
         (p.active ? " active" : "") +
         (p.dragging ? " dragging" : "")
       }
-      data-session-id={p.session.id}
+      data-session-id={p.project.id}
       onClick={() => !p.editing && p.onSelect()}
       onDoubleClick={(e) => {
         e.stopPropagation();
@@ -385,19 +384,19 @@ function SessionRow(p: SessionRowProps) {
       <div className="session-row-body">
         {p.editing ? (
           <InlineInput
-            initial={p.session.title}
+            initial={p.project.name}
             onCommit={p.onCommitRename}
             onCancel={p.onCancelRename}
           />
         ) : (
-          <div className="name">{p.session.title}</div>
+          <div className="name">{p.project.name}</div>
         )}
-        <div className="meta">{p.session.cwd}</div>
+        <div className="meta">{p.project.cwd}</div>
       </div>
       {!p.editing && (
         <button
           className="ghost icon-btn session-delete"
-          title="Delete session"
+          title="Delete project"
           onClick={(e) => {
             e.stopPropagation();
             p.onDelete();
@@ -493,20 +492,20 @@ function loadCollapsed(): Set<string> {
   return new Set();
 }
 
-function groupSessions(sessions: Session[], folders: Folder[]) {
-  const ungrouped: Session[] = [];
-  const byFolder = new Map<string, Session[]>();
-  for (const s of sessions) {
-    if (s.folder_id === null) ungrouped.push(s);
+function groupProjects(projects: Project[], folders: Folder[]) {
+  const ungrouped: Project[] = [];
+  const byFolder = new Map<string, Project[]>();
+  for (const p of projects) {
+    if (p.folder_id === null) ungrouped.push(p);
     else {
-      const arr = byFolder.get(s.folder_id) ?? [];
-      arr.push(s);
-      byFolder.set(s.folder_id, arr);
+      const arr = byFolder.get(p.folder_id) ?? [];
+      arr.push(p);
+      byFolder.set(p.folder_id, arr);
     }
   }
   const folderEntries = folders.map((folder) => ({
     folder,
-    sessions: byFolder.get(folder.id) ?? [],
+    projects: byFolder.get(folder.id) ?? [],
   }));
   return { ungrouped, folders: folderEntries };
 }
@@ -524,7 +523,6 @@ function computeDropTarget(
   const elem = document.elementFromPoint(cx, cy);
   if (!elem) return null;
 
-  // Hovering over an empty folder body or its header — drop into that folder.
   const folderHeader = elem.closest<HTMLElement>("[data-folder-header]");
   const folderEmpty = elem.closest<HTMLElement>("[data-folder-empty]");
   if (folderHeader || folderEmpty) {
@@ -539,7 +537,6 @@ function computeDropTarget(
     };
   }
 
-  // Hovering over a session row — drop above or below depending on cursor y.
   const row = elem.closest<HTMLElement>("[data-session-id]");
   if (row) {
     const id = row.getAttribute("data-session-id");
@@ -552,15 +549,14 @@ function computeDropTarget(
     if (cy < halfway) {
       return { kind: "between", folderId, beforeId: id };
     }
-    // Drop below this row — find next sibling in the same folder.
-    const next = nextSessionId(row);
+    const next = nextProjectId(row);
     return { kind: "between", folderId, beforeId: next };
   }
 
   return null;
 }
 
-function nextSessionId(row: HTMLElement): string | null {
+function nextProjectId(row: HTMLElement): string | null {
   let n: Element | null = row.nextElementSibling;
   while (n && !n.querySelector("[data-session-id]")) n = n.nextElementSibling;
   if (!n) return null;
@@ -571,37 +567,34 @@ function nextSessionId(row: HTMLElement): string | null {
 async function commitDrop(
   draggedId: string,
   target: DropTarget,
-  sessions: Session[],
+  projects: Project[],
   refresh: () => void,
 ): Promise<void> {
-  const dragged = sessions.find((s) => s.id === draggedId);
+  const dragged = projects.find((p) => p.id === draggedId);
   if (!dragged) return;
 
-  // Step 1: ensure the session is in the target folder. This puts it at the
-  // top — we'll reorder right after if needed.
   const sourceFolder = dragged.folder_id;
   if (sourceFolder !== target.folderId) {
-    await moveSessionToFolder(draggedId, target.folderId);
+    await moveProjectToFolder(draggedId, target.folderId);
   }
 
-  // Step 2: compute the desired ordering inside the target folder and persist.
-  const inTarget = sessions
-    .filter((s) => s.folder_id === target.folderId && s.id !== draggedId)
+  const inTarget = projects
+    .filter((p) => p.folder_id === target.folderId && p.id !== draggedId)
     .sort((a, b) => a.position - b.position);
 
   let insertAt = inTarget.length;
   if (target.kind === "between" && target.beforeId !== null) {
-    const idx = inTarget.findIndex((s) => s.id === target.beforeId);
+    const idx = inTarget.findIndex((p) => p.id === target.beforeId);
     if (idx >= 0) insertAt = idx;
   }
   if (target.kind === "folder") {
     insertAt = inTarget.length;
   }
   const next = [
-    ...inTarget.slice(0, insertAt).map((s) => s.id),
+    ...inTarget.slice(0, insertAt).map((p) => p.id),
     draggedId,
-    ...inTarget.slice(insertAt).map((s) => s.id),
+    ...inTarget.slice(insertAt).map((p) => p.id),
   ];
-  await reorderSessionsInFolder(target.folderId, next);
+  await reorderProjectsInFolder(target.folderId, next);
   refresh();
 }

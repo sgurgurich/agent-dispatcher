@@ -437,6 +437,88 @@ input:focus, textarea:focus, select:focus {
   white-space: nowrap;
 }
 
+/* Agent tab strip — sits under the chat header */
+.agent-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  padding: 0 8px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex-shrink: 0;
+  min-height: 32px;
+}
+.agent-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  color: var(--text-dim);
+  border-right: 1px solid var(--border);
+  cursor: pointer;
+  user-select: none;
+  background: transparent;
+  border-top: 2px solid transparent;
+  white-space: nowrap;
+  max-width: 200px;
+}
+.agent-tab:hover {
+  background: var(--bg-elev-2);
+  color: var(--text);
+}
+.agent-tab.active {
+  background: var(--bg);
+  color: var(--text);
+  border-top-color: var(--accent);
+}
+.agent-tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 160px;
+}
+.agent-tab-close {
+  background: transparent;
+  border: none;
+  border-radius: 3px;
+  padding: 0 4px;
+  font-size: 14px;
+  line-height: 1;
+  color: inherit;
+  opacity: 0.5;
+  cursor: pointer;
+}
+.agent-tab-close:hover {
+  background: var(--bg-elev-2);
+  opacity: 1;
+}
+.agent-tab-input {
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  font-size: 12px;
+  padding: 1px 4px;
+  width: 140px;
+  font-family: inherit;
+}
+.agent-tab-new {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  padding: 0 10px;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  border-right: 1px solid var(--border);
+}
+.agent-tab-new:hover {
+  background: var(--bg-elev-2);
+  color: var(--accent);
+}
+
 .model-picker {
   position: relative;
   flex-shrink: 0;
@@ -833,3 +915,263 @@ input:focus, textarea:focus, select:focus {
   align-items: center;
 }
 .banner button { padding: 4px 10px; font-size: 12px; }
+
+/* Code / Outline view toggle in the viewer header */
+.view-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  margin-left: 6px;
+}
+.view-toggle button {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 3px 8px;
+  font-size: 11px;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.view-toggle button + button {
+  border-left: 1px solid var(--border);
+}
+.view-toggle button:hover {
+  background: var(--bg-elev-2);
+  color: var(--text);
+}
+.view-toggle button.active {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Outline view */
+.outline {
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12.5px;
+  padding: 4px 0;
+}
+.outline-empty {
+  padding: 16px;
+  color: var(--text-faint);
+  font-size: 13px;
+}
+.outline-node + .outline-node {
+  border-top: 1px solid transparent;
+}
+.outline-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 12px 4px 8px;
+  min-height: 26px;
+  cursor: default;
+  border-bottom: 1px solid transparent;
+}
+.outline-row:hover {
+  background: var(--bg-elev-2);
+}
+.outline-disclosure {
+  background: transparent;
+  border: none;
+  padding: 0;
+  width: 14px;
+  height: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+.outline-disclosure:disabled {
+  cursor: default;
+  color: var(--text-faint);
+}
+.outline-bullet {
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.5;
+}
+.outline-kind-label {
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 5px;
+  flex-shrink: 0;
+}
+.outline-row.kind-class .outline-kind-label,
+.outline-row.kind-record .outline-kind-label {
+  color: #d2a8ff;
+  border-color: #4b3a64;
+}
+.outline-row.kind-interface .outline-kind-label {
+  color: #9bd2ff;
+  border-color: #324a64;
+}
+.outline-row.kind-enum .outline-kind-label {
+  color: #ffd58a;
+  border-color: #5e4828;
+}
+.outline-row.kind-method .outline-kind-label,
+.outline-row.kind-constructor .outline-kind-label {
+  color: #a5e3a5;
+  border-color: #2f4a2f;
+}
+.outline-row.kind-field .outline-kind-label {
+  color: #ffb8a0;
+  border-color: #553a32;
+}
+.outline-row.kind-static_block .outline-kind-label,
+.outline-row.kind-instance_block .outline-kind-label {
+  color: var(--text-faint);
+}
+.outline-name {
+  font-weight: 600;
+  color: var(--text);
+  flex-shrink: 0;
+}
+.outline-signature {
+  color: var(--text-faint);
+  font-size: 11.5px;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.outline-lines {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+.outline-action {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  padding: 2px 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-dim);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.outline-action:hover {
+  border-color: var(--border);
+  background: var(--bg);
+  color: var(--accent);
+}
+.outline-body {
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+  padding-top: 4px;
+  padding-bottom: 6px;
+  padding-right: 8px;
+}
+.outline-children {
+  /* nested rows are rendered after their parent and indented via inline style */
+}
+.outline-code {
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: 12.5px;
+  line-height: 1.5;
+  padding: 4px 0;
+  background: var(--bg);
+  border-left: 2px solid var(--border);
+  margin-left: 8px;
+}
+.summary-view {
+  background: var(--bg-elev);
+  border-left: 2px solid var(--accent);
+  margin-left: 8px;
+  padding: 10px 12px;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+}
+.summary-view.loading {
+  color: var(--text-dim);
+  font-style: italic;
+}
+.summary-view.error {
+  color: var(--error);
+  font-style: normal;
+}
+.summary-view.error button {
+  margin-top: 8px;
+  font-size: 11px;
+  padding: 3px 8px;
+}
+.summary-cached {
+  color: var(--text-faint);
+  font-size: 11px;
+  margin-left: 4px;
+}
+
+/* Outline toolbar (Summarize All) */
+.outline-toolbar {
+  display: flex;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: var(--bg-elev);
+  z-index: 1;
+}
+.outline-summarize-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  padding: 4px 10px;
+  background: var(--bg-elev-2);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  color: var(--text);
+  cursor: pointer;
+}
+.outline-summarize-all:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.outline-summarize-all:disabled {
+  cursor: progress;
+  color: var(--text-dim);
+}
+
+/* Group rows inside the outline */
+.outline-group-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px 3px 8px;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  cursor: pointer;
+  user-select: none;
+}
+.outline-group-row:hover {
+  background: var(--bg-elev-2);
+  color: var(--text);
+}
+.outline-group-label {
+  font-weight: 600;
+}
+.outline-group-count {
+  color: var(--text-faint);
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.outline-group-children {
+  /* Children indent themselves via inline style — group is just a container. */
+}

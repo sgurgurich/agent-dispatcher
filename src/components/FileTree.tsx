@@ -3,20 +3,20 @@ import { readDir } from "../api";
 import type { DirEntry } from "../types";
 
 interface Props {
-  sessionId: string;
+  projectId: string;
   rootPath: string;
   selectedPath: string | null;
   onSelectFile: (path: string) => void;
 }
 
-export function FileTree({ sessionId, rootPath, selectedPath, onSelectFile }: Props) {
+export function FileTree({ projectId, rootPath, selectedPath, onSelectFile }: Props) {
   const [error, setError] = useState<string | null>(null);
 
   return (
     <div className="file-tree">
       {error && <div className="file-tree-error">{error}</div>}
       <DirNode
-        sessionId={sessionId}
+        projectId={projectId}
         path={rootPath}
         name={baseName(rootPath)}
         depth={0}
@@ -30,7 +30,7 @@ export function FileTree({ sessionId, rootPath, selectedPath, onSelectFile }: Pr
 }
 
 interface NodeProps {
-  sessionId: string;
+  projectId: string;
   path: string;
   name: string;
   depth: number;
@@ -41,7 +41,7 @@ interface NodeProps {
 }
 
 function DirNode({
-  sessionId,
+  projectId,
   path,
   name,
   depth,
@@ -57,7 +57,7 @@ function DirNode({
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const list = await readDir(sessionId, path);
+      const list = await readDir(projectId, path);
       setEntries(list);
       onError(null);
     } catch (e: any) {
@@ -65,7 +65,7 @@ function DirNode({
     } finally {
       setLoading(false);
     }
-  }, [sessionId, path, onError]);
+  }, [projectId, path, onError]);
 
   useEffect(() => {
     if (open && entries === null && !loading) load();
@@ -86,7 +86,7 @@ function DirNode({
         e.is_dir ? (
           <DirNode
             key={e.path}
-            sessionId={sessionId}
+            projectId={projectId}
             path={e.path}
             name={e.name}
             depth={depth + 1}

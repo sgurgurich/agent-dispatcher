@@ -1,10 +1,19 @@
-export interface Session {
+export interface Project {
   id: string;
-  title: string;
+  name: string;
   cwd: string;
+  folder_id: string | null;
+  position: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Agent {
+  id: string;
+  project_id: string;
+  title: string;
   model: string;
   sdk_session_id: string | null;
-  folder_id: string | null;
   position: number;
   created_at: number;
   updated_at: number;
@@ -20,7 +29,7 @@ export interface Folder {
 
 export interface Message {
   id: number;
-  session_id: string;
+  agent_id: string;
   role: string;
   content_json: string;
   created_at: number;
@@ -34,7 +43,7 @@ export type AgentEventKind =
   | "done";
 
 export interface AgentEvent {
-  session_id: string;
+  agent_id: string;
   kind: AgentEventKind;
   data: any;
 }

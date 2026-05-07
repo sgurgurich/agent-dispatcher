@@ -2,12 +2,12 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
 import { listen } from "@tauri-apps/api/event";
 import "./styles.css";
-import { getAuthStatus, listFolders, listSessions } from "./api";
+import { getAuthStatus, listFolders, listProjects } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { Chat } from "./components/Chat";
 import { CodeViewer } from "./components/CodeViewer";
 import { FilesPanel } from "./components/FilesPanel";
-import { NewSessionDialog } from "./components/NewSessionDialog";
+import { NewProjectDialog } from "./components/NewProjectDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import {
   DragHandle,
@@ -18,7 +18,7 @@ import {
   type PanelId,
 } from "./components/PanelLayout";
 import { ModelsProvider } from "./components/ModelsContext";
-import type { Folder, Session } from "./types";
+import type { Folder, Project } from "./types";
 
 const PANEL_MIN_SIZE = 8;
 
@@ -33,9 +33,9 @@ function App() {
 }
 
 function AppShell() {
-  const [sessions, setSessions] = useState<Session[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [folders, setFolders] = useState<Folder[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
   const [selectedFilePath, setSelectedFilePath] = useState<string | null>(null);
   const [showNew, setShowNew] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -44,14 +44,14 @@ function AppShell() {
 
   useEffect(() => {
     setSelectedFilePath(null);
-  }, [activeId]);
+  }, [activeProjectId]);
 
   const refresh = useCallback(async () => {
-    const [list, folderList] = await Promise.all([listSessions(), listFolders()]);
-    setSessions(list);
+    const [list, folderList] = await Promise.all([listProjects(), listFolders()]);
+    setProjects(list);
     setFolders(folderList);
-    if (!activeId && list.length > 0) setActiveId(list[0].id);
-  }, [activeId]);
+    if (!activeProjectId && list.length > 0) setActiveProjectId(list[0].id);
+  }, [activeProjectId]);
 
   const refreshAuth = useCallback(async () => {
     const s = await getAuthStatus();
@@ -77,51 +77,51 @@ function AppShell() {
     };
   }, []);
 
-  const active = sessions.find((s) => s.id === activeId) ?? null;
+  const active = projects.find((p) => p.id === activeProjectId) ?? null;
 
   const renderPanel = (id: PanelId): ReactNode => {
     switch (id) {
       case "sidebar":
         return (
           <Sidebar
-            sessions={sessions}
+            projects={projects}
             folders={folders}
-            activeId={activeId}
-            onSelect={setActiveId}
+            activeId={activeProjectId}
+            onSelect={setActiveProjectId}
             onNew={() => setShowNew(true)}
             onDataChanged={refresh}
           />
         );
       case "chat":
         return active ? (
-          <Chat session={active} onSessionUpdated={refresh} />
+          <Chat project={active} />
         ) : (
           <div className="empty">
-            <div>No session selected.</div>
+            <div>No project selected.</div>
             <button className="primary" onClick={() => setShowNew(true)}>
-              Create your first session
+              Create your first project
             </button>
           </div>
         );
       case "files":
         return active ? (
           <FilesPanel
-            session={active}
+            project={active}
             selectedPath={selectedFilePath}
             onSelectFile={setSelectedFilePath}
           />
         ) : (
-          <PlaceholderPanel panelId="files" label="Files" message="Select a session to browse files" />
+          <PlaceholderPanel panelId="files" label="Files" message="Select a project to browse files" />
         );
       case "viewer":
         return active ? (
           <CodeViewer
-            sessionId={active.id}
+            projectId={active.id}
             path={selectedFilePath}
             headerPrefix={<DragHandle panelId="viewer" />}
           />
         ) : (
-          <PlaceholderPanel panelId="viewer" label="Viewer" message="Select a session to view files" />
+          <PlaceholderPanel panelId="viewer" label="Viewer" message="Select a project to view files" />
         );
     }
   };
@@ -139,12 +139,12 @@ function AppShell() {
       )}
       {renderTree(tree, [], renderPanel, setSizesAt)}
       {showNew && (
-        <NewSessionDialog
+        <NewProjectDialog
           onClose={() => setShowNew(false)}
-          onCreated={(s) => {
+          onCreated={({ project }) => {
             setShowNew(false);
-            setSessions((prev) => [s, ...prev]);
-            setActiveId(s.id);
+            setProjects((prev) => [project, ...prev]);
+            setActiveProjectId(project.id);
           }}
         />
       )}

@@ -1,19 +1,24 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { readFile } from "../api";
 import type { FileContent } from "../types";
-import { detectLang, highlightCode, type ThemedToken } from "../syntax";
+import { detectLang, highlightCode, type Lang, type ThemedToken } from "../syntax";
+import { hasOutlineSupport, parseOutline, type OutlineResult } from "../parsers";
+import { Outline } from "./Outline";
+
+type ViewMode = "code" | "outline";
 
 interface Props {
-  sessionId: string;
+  projectId: string;
   path: string | null;
   headerPrefix?: ReactNode;
 }
 
-export function CodeViewer({ sessionId, path, headerPrefix }: Props) {
+export function CodeViewer({ projectId, path, headerPrefix }: Props) {
   const [file, setFile] = useState<FileContent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [tokens, setTokens] = useState<ThemedToken[][] | null>(null);
+  const [view, setView] = useState<ViewMode>("code");
 
   useEffect(() => {
     if (!path) {
@@ -25,7 +30,7 @@ export function CodeViewer({ sessionId, path, headerPrefix }: Props) {
     setLoading(true);
     setError(null);
     setTokens(null);
-    readFile(sessionId, path)
+    readFile(projectId, path)
       .then((f) => {
         setFile(f);
         setLoading(false);
@@ -35,15 +40,18 @@ export function CodeViewer({ sessionId, path, headerPrefix }: Props) {
         setFile(null);
         setLoading(false);
       });
-  }, [sessionId, path]);
+  }, [projectId, path]);
+
+  const lang: Lang | null = path ? detectLang(path) : null;
+  const outlineSupported = hasOutlineSupport(lang);
+
+  // If we switch to a file that doesn't support outline, snap back to code view.
+  useEffect(() => {
+    if (!outlineSupported && view === "outline") setView("code");
+  }, [outlineSupported, view]);
 
   useEffect(() => {
-    if (!file || !path) {
-      setTokens(null);
-      return;
-    }
-    const lang = detectLang(path);
-    if (!lang) {
+    if (!file || !lang) {
       setTokens(null);
       return;
     }
@@ -58,7 +66,12 @@ export function CodeViewer({ sessionId, path, headerPrefix }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [file, path]);
+  }, [file, lang]);
+
+  const outline: OutlineResult | null = useMemo(() => {
+    if (!file || !lang) return null;
+    return parseOutline(file.content, lang);
+  }, [file, lang]);
 
   const headerLabel = path ? baseName(path) : "Viewer";
   const meta = file && !error
@@ -73,6 +86,28 @@ export function CodeViewer({ sessionId, path, headerPrefix }: Props) {
           {headerLabel}
         </span>
         {meta && <span className="code-viewer-meta">{meta}</span>}
+        {outlineSupported && (
+          <div className="view-toggle" role="tablist">
+            <button
+              type="button"
+              className={view === "code" ? "active" : ""}
+              onClick={() => setView("code")}
+              role="tab"
+              aria-selected={view === "code"}
+            >
+              Code
+            </button>
+            <button
+              type="button"
+              className={view === "outline" ? "active" : ""}
+              onClick={() => setView("outline")}
+              role="tab"
+              aria-selected={view === "outline"}
+            >
+              Outline
+            </button>
+          </div>
+        )}
       </div>
       <div className="code-viewer-body">
         {!path ? (
@@ -82,31 +117,41 @@ export function CodeViewer({ sessionId, path, headerPrefix }: Props) {
         ) : error ? (
           <div className="code-viewer-error">{error}</div>
         ) : file ? (
-          <pre className="code-pre">
-            {tokens
-              ? tokens.map((line, i) => (
-                  <div className="code-line" key={i}>
-                    <span className="code-gutter">{i + 1}</span>
-                    <span className="code-text">
-                      {line.length === 0 ? (
-                        " "
-                      ) : (
-                        line.map((tok, j) => (
-                          <span key={j} style={{ color: tok.color }}>
-                            {tok.content}
-                          </span>
-                        ))
-                      )}
-                    </span>
-                  </div>
-                ))
-              : file.content.split("\n").map((line, i) => (
-                  <div className="code-line" key={i}>
-                    <span className="code-gutter">{i + 1}</span>
-                    <span className="code-text">{line || " "}</span>
-                  </div>
-                ))}
-          </pre>
+          view === "outline" && outline && lang ? (
+            <Outline
+              outline={outline}
+              source={file.content}
+              tokens={tokens}
+              language={lang}
+              path={path}
+            />
+          ) : (
+            <pre className="code-pre">
+              {tokens
+                ? tokens.map((line, i) => (
+                    <div className="code-line" key={i}>
+                      <span className="code-gutter">{i + 1}</span>
+                      <span className="code-text">
+                        {line.length === 0 ? (
+                          " "
+                        ) : (
+                          line.map((tok, j) => (
+                            <span key={j} style={{ color: tok.color }}>
+                              {tok.content}
+                            </span>
+                          ))
+                        )}
+                      </span>
+                    </div>
+                  ))
+                : file.content.split("\n").map((line, i) => (
+                    <div className="code-line" key={i}>
+                      <span className="code-gutter">{i + 1}</span>
+                      <span className="code-text">{line || " "}</span>
+                    </div>
+                  ))}
+            </pre>
+          )
         ) : null}
       </div>
     </div>

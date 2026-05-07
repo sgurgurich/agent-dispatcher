@@ -1,9 +1,12 @@
 # Agent Manager — handoff notes for the next Claude
 
-A cross-platform desktop app (Tauri 2) for managing Claude Code-style agent
-sessions, intended for environments where the official Claude Code app is
-unavailable. Sessions are persisted in a local SQLite DB; agent runs use the
-Claude Agent SDK via a bundled Bun-compiled sidecar.
+A cross-platform desktop app (Tauri 2) for managing Claude Code-style work,
+intended for environments where the official Claude Code app is unavailable.
+The data model has two levels: **projects** (workspaces tied to a directory,
+placed in folders, drag-reorderable) and **agents** (individual Claude Code
+chat threads inside a project, surfaced as tabs in the chat header). A
+project always has at least one agent. Both are persisted in local SQLite;
+agent runs use the Claude Agent SDK via a bundled Bun-compiled sidecar.
 
 > **Repo on GitHub:** [`sgurgurich/agent-dispatcher`](https://github.com/sgurgurich/agent-dispatcher).
 > The local directory is named `agent-manager`; the GitHub repo is
@@ -52,7 +55,24 @@ If you are picking this up cold:
 
 Each prompt turn starts a fresh sidecar process. Across turns, SDK session
 state is preserved by passing `--resume <sdk_session_id>`; we capture that
-id from the SDK's `system/init` message and store it on `sessions`.
+id from the SDK's `system/init` message and store it on the agent (each
+agent within a project gets its own resumption token).
+
+### Projects vs agents (terminology)
+
+- **Project** — a workspace. Has a name, a `cwd`, optional folder placement,
+  and a position. Contains one or more agents. Drag/drop reordering and
+  folder grouping live at this level. Files panel + Code viewer scope to
+  `project.cwd`.
+- **Agent** — a single chat thread. Has a title, model, message history,
+  and `sdk_session_id`. Multiple agents inside one project share the same
+  `cwd` but are otherwise independent. Surfaced in the chat panel as a
+  VS-Code-style tab strip; a "+" tab adds a new agent, the active tab is
+  remembered per project via `localStorage["agent-manager:last-active-agent"]`.
+- `AgentManager` (Rust) is the runtime that tracks running sidecar
+  processes — it's keyed by `agent_id` (one running process per agent at a
+  time). Don't confuse the data-model "agent" with this runtime; the
+  identifiers happen to coincide.
 
 ---
 
@@ -60,21 +80,21 @@ id from the SDK's `system/init` message and store it on `sessions`.
 
 ```
 src/                        React + TS frontend
-  App.tsx                   top-level layout, dialog state, refresh logic
-  api.ts                    thin wrappers around Tauri invoke + listen
-  types.ts                  Session, Message, AgentEvent, MODELS list
+  App.tsx                   top-level layout, dialog state, refresh logic. Tracks `activeProjectId` (selected sidebar row); active agent inside that project is owned by `Chat.tsx`.
+  api.ts                    thin wrappers around Tauri invoke + listen. Project / agent CRUD on top, then folders, auth, fs, models, summaries.
+  types.ts                  Project, Agent, Folder, Message, AgentEvent, FALLBACK_MODELS
   styles.css                hand-rolled dark theme (no UI framework)
   components/
-    Sidebar.tsx             folder-grouped session list with inline rename / hover-delete / pointer-event drag-and-drop reorder + drag-to-folder. Holds drag state locally; collapsed-folder set persists via localStorage
-    Chat.tsx                message list + composer + event subscription
+    Sidebar.tsx             folder-grouped **project** list with inline rename / hover-delete / pointer-event drag-and-drop reorder + drag-to-folder. Holds drag state locally; collapsed-folder set persists via localStorage. The DOM still uses `data-session-id` attributes — these are project ids; the attribute name is unchanged so existing CSS continues to work.
+    Chat.tsx                Owns the active agent for the current project. Loads agents on project change, restores the last-active agent from `localStorage["agent-manager:last-active-agent"]`, renders a tab strip (with +, ×, double-click rename), then the message list and composer. Subscribes to `agent:event` filtered by `activeAgentId`.
     MessageItem.tsx         renders user_text / assistant / tool_use / tool_result / system / result
-    NewSessionDialog.tsx    title, cwd picker, model dropdown
-    SettingsDialog.tsx      API key set/clear (keychain-backed)
+    NewProjectDialog.tsx    name, cwd picker, default-agent model selector. On submit calls `create_project` which atomically inserts the project and one agent (title="Main", model from the dialog).
+    SettingsDialog.tsx      Auth (api_key | oauth) + secrets backend (keychain | file) + Code Summary Model picker
     ModelsContext.tsx       fetches live model list from Anthropic at startup; falls back to a small hardcoded set on failure
-    ModelPicker.tsx         dropdown in chat header to swap the active session's model on the fly (uses ModelsContext)
-    FilesPanel.tsx          panel wrapper around FileTree (header with grip + "Files" label)
-    FileTree.tsx            lazy-loaded recursive directory tree, scoped to session cwd
-    CodeViewer.tsx          read-only text viewer with line gutter; renders its own panel header (drag handle slot via `headerPrefix` prop); rejects binary; 2 MB cap. The "viewer" panel = `<CodeViewer headerPrefix={<DragHandle panelId="viewer"/>} />`. Selected-file state lives in App and is shared between FilesPanel + CodeViewer. Syntax highlighting via `src/syntax.ts` (shiki, github-dark-default theme, lazy singleton highlighter, per-line tokens rendered with inline `color` styles); falls back to plain text if extension is unsupported or highlighting fails.
+    ModelPicker.tsx         dropdown in chat header to swap the **active agent's** model on the fly (uses ModelsContext)
+    FilesPanel.tsx          panel wrapper around FileTree (header with grip + "Files" label). Takes a `Project`, scopes the tree to `project.cwd`.
+    FileTree.tsx            lazy-loaded recursive directory tree, scoped to a project's cwd. Calls `read_dir` with `projectId`.
+    CodeViewer.tsx          read-only text viewer with line gutter; renders its own panel header (drag handle slot via `headerPrefix` prop); rejects binary; 2 MB cap. The "viewer" panel = `<CodeViewer projectId={...} headerPrefix={<DragHandle panelId="viewer"/>} />`. Selected-file state lives in App and is shared between FilesPanel + CodeViewer. Syntax highlighting via `src/syntax.ts` (shiki, github-dark-default theme, lazy singleton highlighter, per-line tokens rendered with inline `color` styles); falls back to plain text if extension is unsupported or highlighting fails. When the file's language has an outline parser registered (`src/parsers/index.ts`), a "Code | Outline" toggle appears in the header. Outline view (`Outline.tsx`) shows a collapsible tree of types/methods/fields, with children grouped by kind under collapsible group headers (Package / Imports / Types / Constructors / Fields / Methods / Initializers). Each row has a brain icon; clicking it calls `summarize_code` (Anthropic /v1/messages with the model from `prefs.summary_model`, defaulting to the latest Haiku — OAuth path uses `anthropic-beta: oauth-2025-04-20`) and replaces the section's body with a 1–3-sentence summary. The brain swaps to a `</>` icon to flip back. A "Summarize all" button in the outline toolbar generates summaries for every non-leaf node with concurrency 3. Summaries are cached server-side in the SQLite `summary_cache` table keyed by hash(path, code-hash, model, kind, name) — when a section's code changes the hash mismatches and a new summary is generated; stale entries with the same logical location are pruned by `prune_stale_summaries`. Each parser lives in `src/parsers/<lang>.ts` and returns `OutlineResult { nodes: OutlineNode[] }`. Currently registered: `java`. Add a language by importing the parser and adding it to the `PARSERS` map.
 
 src-tauri/                  Rust backend (Tauri 2)
   Cargo.toml                deps: tauri 2, rusqlite (bundled), keyring 3 (with `apple-native` + `windows-native` + `linux-native-sync-persistent` features — without these the crate falls back to a no-op mock backend that silently drops writes), tokio, parking_lot, chrono, uuid, anyhow, thiserror, dirs
@@ -84,14 +104,14 @@ src-tauri/                  Rust backend (Tauri 2)
   src/
     main.rs                 thin entrypoint -> agent_manager_lib::run
     lib.rs                  Tauri builder, plugin init, .manage(Db) + .manage(Arc<AgentManager>), invoke_handler
-    models.rs               Session, Message structs (serde)
-    db.rs                   open(path), migrations, CRUD; Mutex<Connection> wrapped in Arc
+    models.rs               Project, Agent, Folder, Message structs (serde)
+    db.rs                   open(path), migrations (incl. one-shot sessions→projects+agents split), project + agent + folder + message + summary CRUD; Mutex<Connection> wrapped in Arc
     keychain.rs             generic get/set/clear over named slots; constants: API_KEY, OAUTH_TOKEN, AUTH_MODE
     oauth.rs                import_from_claude_cli — read OS keyring (service "Claude Code-credentials") then fall back to ~/.claude/.credentials.json
-    fs.rs                   sandboxed read_dir/read_file scoped to a session's cwd (rejects path escapes; 2 MB cap; binary-byte detection)
+    fs.rs                   sandboxed read_dir/read_file scoped to a project's cwd (rejects path escapes; 2 MB cap; binary-byte detection)
     anthropic.rs            calls Anthropic's `/v1/models` to populate the live model picker; auth via keychain (api_key → x-api-key, oauth → bearer)
     menu.rs                 builds the OS application menu (Agent Manager / Edit / Window). Settings… → emits `menu:open-settings` to the frontend; shortcut Cmd/Ctrl+,
-    agent.rs                AgentManager (HashMap<session_id, CommandChild>); send_prompt spawns sidecar, parses stdout JSON-lines, persists+emits
+    agent.rs                AgentManager (HashMap<agent_id, CommandChild>); send_prompt looks up the agent + its project for cwd, spawns sidecar, parses stdout JSON-lines, persists+emits
     commands.rs             #[tauri::command] handlers; thin glue around db/agent/keychain/fs
 
   binaries/                 sidecar binaries land here (gitignored)
@@ -128,7 +148,7 @@ and avoids needing to close stdin to signal EOF.
 
 | Event line                                        | Meaning                                  |
 | ------------------------------------------------- | ---------------------------------------- |
-| `{"type":"session","session_id":"<sdk-id>"}`      | First-turn-only: SDK's session_id from `system/init`. Persist as `sessions.sdk_session_id` for next-turn `--resume`. |
+| `{"type":"session","session_id":"<sdk-id>"}`      | First-turn-only: SDK's session_id from `system/init`. Persist as `agents.sdk_session_id` for next-turn `--resume`. (The sidecar still emits this verbatim — the type tag is `session` because that's the SDK's terminology.) |
 | `{"type":"message","data":<sdk message object>}`  | Every SDK message. Persisted verbatim into `messages.content_json`. |
 | `{"type":"error","error":"..."}`                  | Sidecar caught an exception. Sidecar exits non-zero after emitting. |
 | `{"type":"done"}`                                 | Iterator exhausted normally. (Rust also detects exit via `CommandEvent::Terminated`.) |
@@ -143,49 +163,68 @@ DB lives at `app.path().app_data_dir() / agent-manager.sqlite`.
 On macOS that's `~/Library/Application Support/com.gurgurich.agentmanager/agent-manager.sqlite`.
 
 ```sql
-CREATE TABLE sessions (
-  id TEXT PRIMARY KEY,             -- our uuid v4
-  title TEXT NOT NULL,
+CREATE TABLE projects (
+  id TEXT PRIMARY KEY,             -- uuid v4
+  name TEXT NOT NULL,              -- defaults to basename(cwd) if not provided at create
   cwd TEXT NOT NULL,
-  model TEXT NOT NULL,
-  sdk_session_id TEXT,             -- last SDK session id; null until first turn completes
-  folder_id TEXT,                  -- nullable; null = "Ungrouped". No FK enforcement (we manage in app code)
-  position INTEGER NOT NULL DEFAULT 0,  -- 0-based ordering within (folder_id), top-to-bottom
-  created_at INTEGER NOT NULL,     -- ms since epoch
+  folder_id TEXT,                  -- nullable; null = "Ungrouped". No FK (managed in app)
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 
-CREATE TABLE folders (
+CREATE TABLE agents (
   id TEXT PRIMARY KEY,             -- uuid v4
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  model TEXT NOT NULL,
+  sdk_session_id TEXT,             -- last SDK session id; null until first turn completes
+  position INTEGER NOT NULL DEFAULT 0,  -- order within the project's tab strip
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX idx_agents_project ON agents(project_id, position);
+
+CREATE TABLE folders (
+  id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
-  position INTEGER NOT NULL DEFAULT 0,  -- order in the sidebar
+  position INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 
 CREATE TABLE messages (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
-  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  agent_id TEXT NOT NULL REFERENCES agents(id) ON DELETE CASCADE,
   role TEXT NOT NULL,              -- 'user' | 'assistant' | 'system' | 'result' | 'other'
   content_json TEXT NOT NULL,      -- raw SDK message JSON; user-typed messages use {"type":"user_text","text":"..."}
   created_at INTEGER NOT NULL
 );
-
-CREATE INDEX idx_messages_session ON messages(session_id, created_at);
+CREATE INDEX idx_messages_agent ON messages(agent_id, created_at);
 
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
 ```
 
-`sessions.folder_id` and `sessions.position` are **added via idempotent
-`ALTER TABLE` migration on app start** (`add_column_if_missing` in
-`db.rs`) so existing databases upgrade in place. On first migration of an
-existing DB, positions are seeded from `updated_at DESC` so the sidebar
-order doesn't shuffle. New schema columns should follow the same pattern.
+`content_json` is raw SDK message JSON: the frontend decodes blocks
+(`text`, `tool_use`, `tool_result`) for rendering, so we have full
+fidelity without versioning a custom schema.
 
-`content_json` schema is intentionally raw SDK message: the frontend
-decodes blocks (`text`, `tool_use`, `tool_result`) for rendering, so we
-have full fidelity without versioning a custom schema.
+### Migration from the old single-`sessions` schema
+
+`db::migrate_to_projects_agents` runs at startup. If `projects` exists
+already, it's a no-op. Otherwise it creates `projects` + `agents`, and if
+the legacy `sessions` table is present:
+
+1. Each session becomes one project (preserving the session id as the
+   project id so folder placements/positions stay stable) plus one agent
+   (fresh uuid; title="Main", inherits the session's model and
+   `sdk_session_id`).
+2. `messages` is rebuilt with `agent_id` instead of `session_id`; rows are
+   re-pointed via the session→agent map.
+3. `sessions` is dropped.
+
+The migration runs in a single transaction and is idempotent.
 
 ---
 
@@ -193,17 +232,38 @@ have full fidelity without versioning a custom schema.
 
 Defined in `src-tauri/src/commands.rs`, registered in `src-tauri/src/lib.rs`.
 
+**Projects**
+
+| Command                       | Args                                                    | Returns              |
+| ----------------------------- | ------------------------------------------------------- | -------------------- |
+| `create_project`              | `{ input: { name?, cwd, folder_id?, agent_title?, model } }` | `{ project, agent }` — atomically inserts the project and a default agent |
+| `list_projects`               | —                                                       | `Project[]`          |
+| `get_project`                 | `{ id }`                                                | `Project \| null`    |
+| `delete_project`              | `{ id }`                                                | `void` — cascades to agents (and their messages) |
+| `rename_project`              | `{ id, name }`                                          | `void`               |
+| `move_project_to_folder`      | `{ id, folderId }`                                      | `void` — places at top of destination (folderId=null = ungrouped) |
+| `reorder_projects_in_folder`  | `{ folderId, orderedIds }`                              | `void`               |
+
+**Agents**
+
+| Command              | Args                                                  | Returns              |
+| -------------------- | ----------------------------------------------------- | -------------------- |
+| `create_agent`       | `{ input: { project_id, title?, model } }`            | `Agent`              |
+| `list_agents`        | `{ projectId }`                                       | `Agent[]` (ordered by `position`) |
+| `get_agent`          | `{ id }`                                              | `Agent \| null`      |
+| `delete_agent`       | `{ id }`                                              | `void` — cascades to messages |
+| `rename_agent`       | `{ id, title }`                                       | `void`               |
+| `update_agent_model` | `{ id, model }`                                       | `void` — takes effect on the agent's next prompt turn |
+| `reorder_agents`     | `{ projectId, orderedIds }`                           | `void`               |
+| `list_messages`      | `{ agentId }`                                         | `Message[]`          |
+| `send_prompt`        | `{ agentId, prompt }`                                 | `void` (async; events follow) |
+| `interrupt_agent`    | `{ agentId }`                                         | `void`               |
+| `is_agent_running`   | `{ agentId }`                                         | `boolean`            |
+
+**Auth / secrets**
+
 | Command              | Args                                          | Returns              |
 | -------------------- | --------------------------------------------- | -------------------- |
-| `create_session`     | `{ input: { title?, cwd, model? } }`          | `Session`            |
-| `list_sessions`      | —                                             | `Session[]`          |
-| `get_session`        | `{ id }`                                      | `Session \| null`    |
-| `delete_session`     | `{ id }`                                      | `void`               |
-| `rename_session`     | `{ id, title }`                               | `void`               |
-| `list_messages`      | `{ sessionId }`                               | `Message[]`          |
-| `send_prompt`        | `{ sessionId, prompt }`                       | `void` (async; events follow) |
-| `interrupt_session`  | `{ sessionId }`                               | `void`               |
-| `is_session_running` | `{ sessionId }`                               | `boolean`            |
 | `get_auth_status`    | —                                             | `{ mode, has_api_key, has_oauth_token }` |
 | `set_auth_mode`      | `{ mode: "api_key" \| "oauth" }`              | `void`               |
 | `set_api_key`        | `{ value }`                                   | `void`               |
@@ -213,23 +273,29 @@ Defined in `src-tauri/src/commands.rs`, registered in `src-tauri/src/lib.rs`.
 | `import_claude_cli_token` | —                                        | `{ access_token, expires_at, subscription_type }` (writes to current secrets backend) |
 | `get_secrets_backend` | —                                            | `"keychain" \| "file"` |
 | `set_secrets_backend` | `{ backend }`                                | `void` — migrates all slots between backends and updates the preference file |
-| `read_dir`           | `{ sessionId, path }`                         | `DirEntry[]` (sandboxed to session cwd; skips `.git`/`node_modules`/`.DS_Store`) |
-| `read_file`          | `{ sessionId, path }`                         | `FileContent` (text only; 2 MB cap; null-byte → binary error) |
-| `list_anthropic_models` | —                                          | `Model[]` from `https://api.anthropic.com/v1/models` (auth via current keychain credential) |
-| `update_session_model` | `{ id, model }`                             | `void` — swaps an existing session's model in-place; takes effect on the next prompt turn |
+
+**Files / models / summaries / folders**
+
+| Command              | Args                                          | Returns              |
+| -------------------- | --------------------------------------------- | -------------------- |
+| `read_dir`           | `{ projectId, path }`                         | `DirEntry[]` (sandboxed to project cwd; skips `.git`/`node_modules`/`.DS_Store`) |
+| `read_file`          | `{ projectId, path }`                         | `FileContent` (text only; 2 MB cap; null-byte → binary error) |
+| `list_anthropic_models` | —                                          | `Model[]` from `https://api.anthropic.com/v1/models` |
+| `summarize_code`     | `{ input: { code, language, path?, kind?, name? } }` | `{ text, from_cache, model }` (cached server-side in `summary_cache`) |
+| `get_summary_model`  | —                                             | `string` — model id used for outline summaries (defaults to latest Haiku) |
+| `set_summary_model`  | `{ model }`                                   | `void`               |
 | `list_folders`       | —                                             | `Folder[]` ordered by `position ASC` |
 | `create_folder`      | `{ input: { name } }`                         | `Folder` (appended to the bottom; `position = max+1`) |
 | `rename_folder`      | `{ id, name }`                                | `void` |
-| `delete_folder`      | `{ id }`                                      | `void` — its sessions move to the bottom of "Ungrouped" |
+| `delete_folder`      | `{ id }`                                      | `void` — its projects move to the bottom of "Ungrouped" |
 | `reorder_folders`    | `{ orderedIds }`                              | `void` — renumbers `position` to match the array |
-| `move_session_to_folder` | `{ id, folderId }`                        | `void` — places the session at the top of the destination (folderId=null = ungrouped) |
-| `reorder_sessions_in_folder` | `{ folderId, orderedIds }`            | `void` — renumbers positions inside one folder |
 
 > **Tauri arg-name gotcha:** Tauri converts Rust `snake_case` argument
-> names to JS `camelCase` automatically. That is why the frontend passes
-> `sessionId` while Rust signatures use `session_id`. `create_session`
-> takes a single struct named `input`, so the frontend wraps the form data
-> as `{ input: { ... } }` — keep that wrapping.
+> names to JS `camelCase` automatically. That's why the frontend passes
+> `projectId` / `agentId` while Rust signatures use `project_id` /
+> `agent_id`. `create_project`, `create_agent`, and `create_folder` each
+> take a single struct named `input`, so the frontend wraps form data as
+> `{ input: { ... } }`.
 
 ---
 
@@ -238,23 +304,25 @@ Defined in `src-tauri/src/commands.rs`, registered in `src-tauri/src/lib.rs`.
 Single channel: event name `agent:event`, payload:
 
 ```ts
-{ session_id: string, kind: AgentEventKind, data: any }
+{ agent_id: string, kind: AgentEventKind, data: any }
 ```
 
-Kinds (see `src/types.ts` and `src/components/Chat.tsx`):
+Subscribers filter by `evt.agent_id === activeAgentId`. Kinds (see
+`src/types.ts` and `src/components/Chat.tsx`):
 
 - `user_message` — `{ type:"user_text", text }`. Emitted synchronously when
   `send_prompt` persists the user's prompt, before the sidecar boots.
-- `sdk_session` — `{ sdkSessionId }`. Emitted on first-turn `system/init`.
-  Triggers a sidebar refresh so the session can be resumed later.
+- `sdk_session` — `{ sdkSessionId }`. Emitted on first-turn `system/init`;
+  the agent's `sdk_session_id` is updated server-side so the next turn can
+  resume.
 - `message` — full SDK message object. The frontend appends a synthetic
   `Message` row immediately (negative `id` so it doesn't collide with DB
-  ids) — **note**: the same message will also exist in the DB after the
-  turn ends, so the next `listMessages()` call replaces the synthetic
-  rows. Don't try to dedupe; just `setMessages([])` then refetch on
-  session switch (already done in `Chat.tsx`).
+  ids) — the same message will also exist in the DB after the turn ends,
+  so the next `listMessages()` call replaces the synthetic rows. Don't try
+  to dedupe; just `setMessages([])` then refetch on agent switch (already
+  done in `Chat.tsx`).
 - `error` — `{ error }`. Surface in a banner; sets running=false.
-- `done` — `{ code, stderr }`. Sets running=false; triggers refresh.
+- `done` — `{ code, stderr }`. Sets running=false.
 
 ---
 
@@ -330,6 +398,13 @@ switching the pref. Read on every `send_prompt`; passed to the sidecar as
 **either** `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` based on
 `auth_mode`. Never logged; never sent to the frontend.
 
+**Non-secret prefs (`prefs.rs`):** `app_data_dir/prefs.json`, plain JSON,
+holds non-secret per-user settings. Currently one key: `summary_model`
+(defaults to `claude-haiku-4-5-20251001`) — the model used for the
+outline-view brain-icon summaries. Set via `set_summary_model` Tauri
+command. Kept separate from secrets and from `agents.model` so the
+per-agent model and the cheap summary model don't conflict.
+
 **OAuth import (`oauth.rs`):** `import_claude_cli_token` looks up the
 Claude Code CLI's credentials in two places, in order:
 
@@ -358,14 +433,14 @@ permissionMode: "bypassPermissions"
 systemPrompt: { type: "preset", preset: "claude_code" }
 ```
 
-So the agent **will edit files and run bash inside the cwd without
+So agents **will edit files and run bash inside the project's cwd without
 prompting**. The user's only gate is the directory picker in
-`NewSessionDialog`. Document this clearly in any UI changes.
+`NewProjectDialog`. Document this clearly in any UI changes.
 
-If you add a per-session toggle later, plumb it through:
-1. `sessions` table — new column `permission_mode TEXT NOT NULL DEFAULT 'bypassPermissions'`
-2. `Session` struct + types.ts
-3. `NewSessionDialog` UI
+If you add a per-agent (or per-project) toggle later, plumb it through:
+1. `agents` table — new column `permission_mode TEXT NOT NULL DEFAULT 'bypassPermissions'`
+2. `Agent` struct + types.ts
+3. UI — either a setting in the agent tab context menu, or per-project in `NewProjectDialog`
 4. Pass through to sidecar via a new `--permission-mode` arg
 5. Default to `acceptEdits` or `default` for the safer mode
 

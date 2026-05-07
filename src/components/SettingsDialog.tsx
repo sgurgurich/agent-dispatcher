@@ -7,12 +7,15 @@ import {
   clearOauthToken,
   getAuthStatus,
   getSecretsBackend,
+  getSummaryModel,
   importClaudeCliToken,
   setApiKey,
   setAuthMode,
   setOauthToken,
   setSecretsBackend,
+  setSummaryModel,
 } from "../api";
+import { useModels } from "./ModelsContext";
 
 function formatExpiry(ms: number | null): { text: string; expired: boolean } {
   if (ms === null) return { text: "no expiry on file", expired: false };
@@ -25,20 +28,35 @@ function formatExpiry(ms: number | null): { text: string; expired: boolean } {
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [backend, setBackend] = useState<SecretsBackend | null>(null);
+  const [summaryModel, setSummaryModelState] = useState<string | null>(null);
   const [apiKeyValue, setApiKeyValue] = useState("");
   const [oauthValue, setOauthValue] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [importInfo, setImportInfo] = useState<string | null>(null);
+  const { models } = useModels();
 
   async function refresh() {
     try {
-      const [s, b] = await Promise.all([getAuthStatus(), getSecretsBackend()]);
+      const [s, b, m] = await Promise.all([
+        getAuthStatus(),
+        getSecretsBackend(),
+        getSummaryModel(),
+      ]);
       setStatus(s);
       setBackend(b);
+      setSummaryModelState(m);
     } catch (e: any) {
       setError(String(e));
     }
+  }
+
+  async function changeSummaryModel(next: string) {
+    if (next === summaryModel) return;
+    await withBusy(async () => {
+      await setSummaryModel(next);
+      setSummaryModelState(next);
+    });
   }
 
   useEffect(() => {
@@ -278,6 +296,28 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
             >
               {busy ? "Saving…" : "Save key"}
             </button>
+          </div>
+        </div>
+
+        <div className="row">
+          <label>Code summary model</label>
+          <select
+            value={summaryModel ?? ""}
+            onChange={(e) => changeSummaryModel(e.target.value)}
+            disabled={busy || !summaryModel}
+          >
+            {summaryModel && !models.some((m) => m.id === summaryModel) && (
+              <option value={summaryModel}>{summaryModel}</option>
+            )}
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.display_name ? `${m.display_name} (${m.id})` : m.id}
+              </option>
+            ))}
+          </select>
+          <div style={{ fontSize: 12, color: "var(--text-faint)" }}>
+            Used for the brain-icon summaries in the file outline. Separate
+            from the per-session agent model. Defaults to the latest Haiku.
           </div>
         </div>
 

@@ -25,8 +25,8 @@ pub struct FileContent {
     pub truncated: bool,
 }
 
-pub fn read_dir(db: &Db, session_id: &str, path: &str) -> Result<Vec<DirEntry>> {
-    let cwd = resolve_cwd(db, session_id)?;
+pub fn read_dir(db: &Db, project_id: &str, path: &str) -> Result<Vec<DirEntry>> {
+    let cwd = resolve_cwd(db, project_id)?;
     let target = canonicalize_within(&cwd, Path::new(path))?;
     if !target.is_dir() {
         return Err(anyhow!("path is not a directory"));
@@ -56,8 +56,8 @@ pub fn read_dir(db: &Db, session_id: &str, path: &str) -> Result<Vec<DirEntry>> 
     Ok(entries)
 }
 
-pub fn read_file(db: &Db, session_id: &str, path: &str) -> Result<FileContent> {
-    let cwd = resolve_cwd(db, session_id)?;
+pub fn read_file(db: &Db, project_id: &str, path: &str) -> Result<FileContent> {
+    let cwd = resolve_cwd(db, project_id)?;
     let target = canonicalize_within(&cwd, Path::new(path))?;
 
     let metadata = fs::metadata(&target)?;
@@ -83,11 +83,11 @@ pub fn read_file(db: &Db, session_id: &str, path: &str) -> Result<FileContent> {
     })
 }
 
-fn resolve_cwd(db: &Db, session_id: &str) -> Result<PathBuf> {
-    let session = db
-        .get_session(session_id)?
-        .ok_or_else(|| anyhow!("session not found"))?;
-    Ok(PathBuf::from(&session.cwd).canonicalize()?)
+fn resolve_cwd(db: &Db, project_id: &str) -> Result<PathBuf> {
+    let project = db
+        .get_project(project_id)?
+        .ok_or_else(|| anyhow!("project not found"))?;
+    Ok(PathBuf::from(&project.cwd).canonicalize()?)
 }
 
 fn canonicalize_within(root: &Path, requested: &Path) -> Result<PathBuf> {
@@ -100,7 +100,7 @@ fn canonicalize_within(root: &Path, requested: &Path) -> Result<PathBuf> {
     };
 
     if !target.starts_with(root) {
-        return Err(anyhow!("path escapes session cwd"));
+        return Err(anyhow!("path escapes project cwd"));
     }
     Ok(target)
 }
