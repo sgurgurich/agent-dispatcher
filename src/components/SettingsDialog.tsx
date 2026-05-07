@@ -2,13 +2,16 @@ import { useEffect, useState } from "react";
 import {
   AuthMode,
   AuthStatus,
+  SecretsBackend,
   clearApiKey,
   clearOauthToken,
   getAuthStatus,
+  getSecretsBackend,
   importClaudeCliToken,
   setApiKey,
   setAuthMode,
   setOauthToken,
+  setSecretsBackend,
 } from "../api";
 
 function formatExpiry(ms: number | null): { text: string; expired: boolean } {
@@ -21,6 +24,7 @@ function formatExpiry(ms: number | null): { text: string; expired: boolean } {
 
 export function SettingsDialog({ onClose }: { onClose: () => void }) {
   const [status, setStatus] = useState<AuthStatus | null>(null);
+  const [backend, setBackend] = useState<SecretsBackend | null>(null);
   const [apiKeyValue, setApiKeyValue] = useState("");
   const [oauthValue, setOauthValue] = useState("");
   const [busy, setBusy] = useState(false);
@@ -29,7 +33,9 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
 
   async function refresh() {
     try {
-      setStatus(await getAuthStatus());
+      const [s, b] = await Promise.all([getAuthStatus(), getSecretsBackend()]);
+      setStatus(s);
+      setBackend(b);
     } catch (e: any) {
       setError(String(e));
     }
@@ -38,6 +44,30 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     refresh();
   }, []);
+
+  async function changeBackend(next: SecretsBackend) {
+    if (next === backend) return;
+    if (
+      next === "file" &&
+      !confirm(
+        "Switch to local-file storage?\n\nSecrets will move out of the OS keychain into a 0600-mode JSON file in your app data directory. Anything running as your user could read it (same as ~/.ssh or ~/.aws/credentials), but you'll never get keychain prompts again.",
+      )
+    ) {
+      return;
+    }
+    if (
+      next === "keychain" &&
+      !confirm(
+        "Switch to OS keychain storage?\n\nSecrets will move into the OS keychain. macOS will prompt the first time the app accesses each item; subsequent rebuilds may re-prompt because the binary signature changes.",
+      )
+    ) {
+      return;
+    }
+    await withBusy(async () => {
+      await setSecretsBackend(next);
+      await refresh();
+    });
+  }
 
   async function withBusy(fn: () => Promise<void>) {
     setBusy(true);
@@ -117,6 +147,38 @@ export function SettingsDialog({ onClose }: { onClose: () => void }) {
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <h2>Settings</h2>
+
+        <div className="row">
+          <label>Secret storage</label>
+          <div style={{ display: "flex", gap: 8 }}>
+            <button
+              type="button"
+              onClick={() => changeBackend("keychain")}
+              disabled={busy}
+              className={backend === "keychain" ? "primary" : ""}
+              style={{ flex: 1, textAlign: "left" }}
+            >
+              {backend === "keychain" ? "● " : "○ "}OS keychain
+            </button>
+            <button
+              type="button"
+              onClick={() => changeBackend("file")}
+              disabled={busy}
+              className={backend === "file" ? "primary" : ""}
+              style={{ flex: 1, textAlign: "left" }}
+            >
+              {backend === "file" ? "● " : "○ "}Local file
+            </button>
+          </div>
+          <div style={{ fontSize: 12, color: "var(--text-faint)" }}>
+            Local file ({" "}
+            <code>secrets.json</code>, mode 0600, in your app data
+            directory) avoids macOS keychain prompts but is readable by
+            anything running as your user — same model as{" "}
+            <code>~/.ssh/</code> or <code>~/.aws/credentials</code>.
+            Switching migrates existing secrets between backends.
+          </div>
+        </div>
 
         <div className="row">
           <label>Authentication mode</label>

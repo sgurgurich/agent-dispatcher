@@ -65,14 +65,16 @@ src/                        React + TS frontend
   types.ts                  Session, Message, AgentEvent, MODELS list
   styles.css                hand-rolled dark theme (no UI framework)
   components/
-    Sidebar.tsx             session list + new/settings buttons
+    Sidebar.tsx             folder-grouped session list with inline rename / hover-delete / pointer-event drag-and-drop reorder + drag-to-folder. Holds drag state locally; collapsed-folder set persists via localStorage
     Chat.tsx                message list + composer + event subscription
     MessageItem.tsx         renders user_text / assistant / tool_use / tool_result / system / result
     NewSessionDialog.tsx    title, cwd picker, model dropdown
     SettingsDialog.tsx      API key set/clear (keychain-backed)
-    Explorer.tsx            right-pane file browser + code viewer for the active session
+    ModelsContext.tsx       fetches live model list from Anthropic at startup; falls back to a small hardcoded set on failure
+    ModelPicker.tsx         dropdown in chat header to swap the active session's model on the fly (uses ModelsContext)
+    FilesPanel.tsx          panel wrapper around FileTree (header with grip + "Files" label)
     FileTree.tsx            lazy-loaded recursive directory tree, scoped to session cwd
-    CodeViewer.tsx          read-only text viewer with line gutter; rejects binary; 2 MB cap
+    CodeViewer.tsx          read-only text viewer with line gutter; renders its own panel header (drag handle slot via `headerPrefix` prop); rejects binary; 2 MB cap. The "viewer" panel = `<CodeViewer headerPrefix={<DragHandle panelId="viewer"/>} />`. Selected-file state lives in App and is shared between FilesPanel + CodeViewer. Syntax highlighting via `src/syntax.ts` (shiki, github-dark-default theme, lazy singleton highlighter, per-line tokens rendered with inline `color` styles); falls back to plain text if extension is unsupported or highlighting fails.
 
 src-tauri/                  Rust backend (Tauri 2)
   Cargo.toml                deps: tauri 2, rusqlite (bundled), keyring 3 (with `apple-native` + `windows-native` + `linux-native-sync-persistent` features — without these the crate falls back to a no-op mock backend that silently drops writes), tokio, parking_lot, chrono, uuid, anyhow, thiserror, dirs
@@ -87,6 +89,8 @@ src-tauri/                  Rust backend (Tauri 2)
     keychain.rs             generic get/set/clear over named slots; constants: API_KEY, OAUTH_TOKEN, AUTH_MODE
     oauth.rs                import_from_claude_cli — read OS keyring (service "Claude Code-credentials") then fall back to ~/.claude/.credentials.json
     fs.rs                   sandboxed read_dir/read_file scoped to a session's cwd (rejects path escapes; 2 MB cap; binary-byte detection)
+    anthropic.rs            calls Anthropic's `/v1/models` to populate the live model picker; auth via keychain (api_key → x-api-key, oauth → bearer)
+    menu.rs                 builds the OS application menu (Agent Manager / Edit / Window). Settings… → emits `menu:open-settings` to the frontend; shortcut Cmd/Ctrl+,
     agent.rs                AgentManager (HashMap<session_id, CommandChild>); send_prompt spawns sidecar, parses stdout JSON-lines, persists+emits
     commands.rs             #[tauri::command] handlers; thin glue around db/agent/keychain/fs
 
@@ -145,7 +149,17 @@ CREATE TABLE sessions (
   cwd TEXT NOT NULL,
   model TEXT NOT NULL,
   sdk_session_id TEXT,             -- last SDK session id; null until first turn completes
+  folder_id TEXT,                  -- nullable; null = "Ungrouped". No FK enforcement (we manage in app code)
+  position INTEGER NOT NULL DEFAULT 0,  -- 0-based ordering within (folder_id), top-to-bottom
   created_at INTEGER NOT NULL,     -- ms since epoch
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE folders (
+  id TEXT PRIMARY KEY,             -- uuid v4
+  name TEXT NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,  -- order in the sidebar
+  created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 
@@ -162,6 +176,12 @@ CREATE INDEX idx_messages_session ON messages(session_id, created_at);
 PRAGMA foreign_keys = ON;
 PRAGMA journal_mode = WAL;
 ```
+
+`sessions.folder_id` and `sessions.position` are **added via idempotent
+`ALTER TABLE` migration on app start** (`add_column_if_missing` in
+`db.rs`) so existing databases upgrade in place. On first migration of an
+existing DB, positions are seeded from `updated_at DESC` so the sidebar
+order doesn't shuffle. New schema columns should follow the same pattern.
 
 `content_json` schema is intentionally raw SDK message: the frontend
 decodes blocks (`text`, `tool_use`, `tool_result`) for rendering, so we
@@ -190,9 +210,20 @@ Defined in `src-tauri/src/commands.rs`, registered in `src-tauri/src/lib.rs`.
 | `clear_api_key`      | —                                             | `void`               |
 | `set_oauth_token`    | `{ value }`                                   | `void`               |
 | `clear_oauth_token`  | —                                             | `void`               |
-| `import_claude_cli_token` | —                                        | `{ access_token, expires_at, subscription_type }` (also writes to keychain) |
+| `import_claude_cli_token` | —                                        | `{ access_token, expires_at, subscription_type }` (writes to current secrets backend) |
+| `get_secrets_backend` | —                                            | `"keychain" \| "file"` |
+| `set_secrets_backend` | `{ backend }`                                | `void` — migrates all slots between backends and updates the preference file |
 | `read_dir`           | `{ sessionId, path }`                         | `DirEntry[]` (sandboxed to session cwd; skips `.git`/`node_modules`/`.DS_Store`) |
 | `read_file`          | `{ sessionId, path }`                         | `FileContent` (text only; 2 MB cap; null-byte → binary error) |
+| `list_anthropic_models` | —                                          | `Model[]` from `https://api.anthropic.com/v1/models` (auth via current keychain credential) |
+| `update_session_model` | `{ id, model }`                             | `void` — swaps an existing session's model in-place; takes effect on the next prompt turn |
+| `list_folders`       | —                                             | `Folder[]` ordered by `position ASC` |
+| `create_folder`      | `{ input: { name } }`                         | `Folder` (appended to the bottom; `position = max+1`) |
+| `rename_folder`      | `{ id, name }`                                | `void` |
+| `delete_folder`      | `{ id }`                                      | `void` — its sessions move to the bottom of "Ungrouped" |
+| `reorder_folders`    | `{ orderedIds }`                              | `void` — renumbers `position` to match the array |
+| `move_session_to_folder` | `{ id, folderId }`                        | `void` — places the session at the top of the destination (folderId=null = ungrouped) |
+| `reorder_sessions_in_folder` | `{ folderId, orderedIds }`            | `void` — renumbers positions inside one folder |
 
 > **Tauri arg-name gotcha:** Tauri converts Rust `snake_case` argument
 > names to JS `camelCase` automatically. That is why the frontend passes
@@ -282,19 +313,22 @@ host or use `cargo install --target` cross-compilation; not yet wired up.
 
 ## Auth
 
-Two auth modes, user-selectable in Settings. Both secrets are stored via the
-`keyring` crate (macOS Keychain / Windows Credential Manager / Linux Secret
-Service). Service: `com.gurgurich.agentmanager`. Three slots:
+Two auth modes, user-selectable in Settings. Three slots — `anthropic_api_key`,
+`claude_code_oauth_token`, `auth_mode` — stored via a **pluggable backend**
+in `secrets.rs`:
 
-| Slot                       | Contents                                  |
-| -------------------------- | ----------------------------------------- |
-| `anthropic_api_key`        | API key (`sk-ant-...`)                    |
-| `claude_code_oauth_token`  | Claude.ai OAuth access token (`sk-ant-oat01-...`) |
-| `auth_mode`                | `"api_key"` (default) or `"oauth"`        |
+| Backend     | Where                                             | Trade-off |
+| ----------- | ------------------------------------------------- | --------- |
+| `keychain`  | OS keychain via `keyring` crate (service `com.gurgurich.agentmanager`) | Most secure; macOS re-prompts when the binary signature changes (every dev rebuild). |
+| `file`      | `app_data_dir/secrets.json` (mode 0600 on Unix)   | No prompts ever; readable by anything running as the user — same model as `~/.ssh/` or `~/.aws/credentials`. |
 
-Read on every `send_prompt`; passed to the sidecar as **either**
-`ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` based on `auth_mode`. Never
-logged; never sent to the frontend.
+The active backend is recorded in `app_data_dir/secrets-backend.txt`
+(plaintext, one of `keychain` / `file`). Default is `keychain` for new
+installs to preserve security; users toggle in Settings ▸ Secret storage,
+and `set_backend` migrates existing slots from old to new backend before
+switching the pref. Read on every `send_prompt`; passed to the sidecar as
+**either** `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` based on
+`auth_mode`. Never logged; never sent to the frontend.
 
 **OAuth import (`oauth.rs`):** `import_claude_cli_token` looks up the
 Claude Code CLI's credentials in two places, in order:
@@ -434,3 +468,51 @@ separators in the cwd picker output.
 - **Don't introduce a UI framework.** Hand-rolled CSS in
   `src/styles.css` is the entire styling system. Adding Tailwind / MUI /
   etc. is a larger discussion.
+- **Layout via `react-resizable-panels` v3** (only frontend dep beyond
+  React + Tauri itself). Used for the three-column workspace and the
+  Explorer's inner tree/viewer split. Sizes auto-persist per
+  `autoSaveId` (`agent-manager:main`, `agent-manager:explorer`). Pinned
+  to `^3` because v4 changed the public API (`PanelGroup` → `Group`,
+  `PanelResizeHandle` → `Separator`, `autoSaveId` → `useDefaultLayout`
+  hook); upgrading is a deliberate refactor, not a passive bump.
+- **Panel layout system lives in `src/components/PanelLayout.tsx`.**
+  Layout is a **binary tree** (`LayoutNode`) — each node is either a
+  `leaf` holding a `PanelId` (`"sidebar" | "chat" | "files" | "viewer"`),
+  or a `split` (`horizontal` | `vertical`) holding two children + their
+  size percentages. Default tree: `sidebar` left, then `chat` and a
+  `files`-over-`viewer` vertical stack on the right. Storage key is
+  `agent-manager:layout-tree-v2` (bumped from v1 when the explorer panel
+  was split into separate `files` and `viewer` panels — old layouts cleanly
+  fall back to the new default rather than failing validation silently).
+  `App.tsx` renders the tree recursively into nested
+  `PanelGroup`/`Panel`/`PanelResizeHandle` from `react-resizable-panels`.
+
+  **Drop zones are 5-way (VS Code style):** top / right / bottom / left
+  edge wedges (each 25% from the panel edge) plus a center 50% × 50%
+  rectangle. Drop on an edge = split that panel in that direction with
+  the dragged panel on that side. Drop on center = swap the two panels.
+  Visualized as an SVG `<path>` overlay (drawn with
+  `viewBox="0 0 100 100"` + `preserveAspectRatio="none"` so it
+  stretches), plus a translucent "drop preview" rect showing the future
+  panel position.
+
+  **Auto-collapse:** removing a leaf from a split that then has only
+  one child collapses the split to that child. So the tree always has
+  exactly 3 leaves and the minimum number of splits to bind them.
+
+  Drag is **pointer-event-based**, not HTML5 drag-and-drop. WebKit
+  drops `drop` events erratically when state changes during `dragover`.
+  Instead: `pointerdown` on the grip → document-level `pointermove`
+  resolves the cursor target via
+  `document.elementFromPoint(...).closest('[data-drop-panel]')`, then
+  computes the zone via cursor-relative-to-rect math
+  (`computeZone(x,y)`) → `pointerup` commits the reorder.
+
+  **Persistence:** the entire tree (with sizes) is serialized to
+  `localStorage["agent-manager:layout-tree"]`. Resizes feed back via
+  each `PanelGroup`'s `onLayout` → `setSizesAt(path, [a, b])`. Each
+  leaf `Panel` is keyed by `panel:<panelId>` so the library's internal
+  state tracks panels by identity, not position; sizes set in the new
+  parent group's `defaultSize` come from the tree on first mount.
+  Nested groups receive a path-derived `id` so the library scopes its
+  internal state correctly per group instance.

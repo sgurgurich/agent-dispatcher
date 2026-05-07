@@ -1,7 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { AgentEvent, DirEntry, FileContent, Message, Session } from "./types";
+import type {
+  AgentEvent,
+  AnthropicModel,
+  DirEntry,
+  FileContent,
+  Folder,
+  Message,
+  Session,
+} from "./types";
 
 export async function listSessions(): Promise<Session[]> {
   return invoke("list_sessions");
@@ -11,8 +19,43 @@ export async function createSession(input: {
   title?: string;
   cwd: string;
   model?: string;
+  folder_id?: string | null;
 }): Promise<Session> {
   return invoke("create_session", { input });
+}
+
+export async function listFolders(): Promise<Folder[]> {
+  return invoke("list_folders");
+}
+
+export async function createFolder(name: string): Promise<Folder> {
+  return invoke("create_folder", { input: { name } });
+}
+
+export async function renameFolder(id: string, name: string): Promise<void> {
+  return invoke("rename_folder", { id, name });
+}
+
+export async function deleteFolder(id: string): Promise<void> {
+  return invoke("delete_folder", { id });
+}
+
+export async function reorderFolders(orderedIds: string[]): Promise<void> {
+  return invoke("reorder_folders", { orderedIds });
+}
+
+export async function moveSessionToFolder(
+  id: string,
+  folderId: string | null,
+): Promise<void> {
+  return invoke("move_session_to_folder", { id, folderId });
+}
+
+export async function reorderSessionsInFolder(
+  folderId: string | null,
+  orderedIds: string[],
+): Promise<void> {
+  return invoke("reorder_sessions_in_folder", { folderId, orderedIds });
 }
 
 export async function getSession(id: string): Promise<Session | null> {
@@ -85,12 +128,30 @@ export async function importClaudeCliToken(): Promise<ImportedToken> {
   return invoke("import_claude_cli_token");
 }
 
+export type SecretsBackend = "keychain" | "file";
+
+export async function getSecretsBackend(): Promise<SecretsBackend> {
+  return invoke("get_secrets_backend");
+}
+
+export async function setSecretsBackend(backend: SecretsBackend): Promise<void> {
+  return invoke("set_secrets_backend", { backend });
+}
+
 export async function readDir(sessionId: string, path: string): Promise<DirEntry[]> {
   return invoke("read_dir", { sessionId, path });
 }
 
 export async function readFile(sessionId: string, path: string): Promise<FileContent> {
   return invoke("read_file", { sessionId, path });
+}
+
+export async function listAnthropicModels(): Promise<AnthropicModel[]> {
+  return invoke("list_anthropic_models");
+}
+
+export async function updateSessionModel(id: string, model: string): Promise<void> {
+  return invoke("update_session_model", { id, model });
 }
 
 export async function pickDirectory(): Promise<string | null> {

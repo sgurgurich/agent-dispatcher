@@ -1,13 +1,17 @@
 mod agent;
+mod anthropic;
 mod commands;
 mod db;
+mod file_store;
 mod fs;
 mod keychain;
+mod menu;
 mod models;
 mod oauth;
+mod secrets;
 
 use std::sync::Arc;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 use crate::agent::AgentManager;
 use crate::db::Db;
@@ -25,9 +29,16 @@ pub fn run() {
                 .expect("failed to resolve app data dir");
             let db_path = data_dir.join("agent-manager.sqlite");
             let db = Db::open(&db_path).expect("failed to open database");
+            secrets::init(data_dir.clone());
             app.manage(db);
             app.manage(Arc::new(AgentManager::new()));
+            menu::install(app.handle()).expect("failed to install application menu");
             Ok(())
+        })
+        .on_menu_event(|app, event| {
+            if event.id().as_ref() == menu::OPEN_SETTINGS_ID {
+                let _ = app.emit("menu:open-settings", ());
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::create_session,
@@ -48,6 +59,17 @@ pub fn run() {
             commands::import_claude_cli_token,
             commands::read_dir,
             commands::read_file,
+            commands::list_anthropic_models,
+            commands::update_session_model,
+            commands::list_folders,
+            commands::create_folder,
+            commands::rename_folder,
+            commands::delete_folder,
+            commands::reorder_folders,
+            commands::move_session_to_folder,
+            commands::reorder_sessions_in_folder,
+            commands::get_secrets_backend,
+            commands::set_secrets_backend,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

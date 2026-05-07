@@ -5,9 +5,12 @@ import {
   listMessages,
   onAgentEvent,
   sendPrompt,
+  updateSessionModel,
 } from "../api";
 import type { AgentEvent, Message, Session } from "../types";
 import { MessageItem } from "./MessageItem";
+import { ModelPicker } from "./ModelPicker";
+import { DragHandle } from "./PanelLayout";
 
 interface Props {
   session: Session;
@@ -30,6 +33,7 @@ export function Chat({ session, onSessionUpdated }: Props) {
   }, [session.id]);
 
   useEffect(() => {
+    let cancelled = false;
     let unlisten: (() => void) | undefined;
     onAgentEvent((evt: AgentEvent) => {
       if (evt.session_id !== session.id) return;
@@ -59,8 +63,16 @@ export function Chat({ session, onSessionUpdated }: Props) {
         setRunning(false);
         onSessionUpdated();
       }
-    }).then((u) => (unlisten = u));
+    }).then((u) => {
+      // Strict Mode runs effects mount→unmount→remount synchronously, but
+      // listen() resolves async. Without this guard, the cleanup that ran
+      // before resolve fires unlisten?.() while unlisten is still undefined,
+      // leaving the first listener attached and doubling every event.
+      if (cancelled) u();
+      else unlisten = u;
+    });
     return () => {
+      cancelled = true;
       unlisten?.();
     };
   }, [session.id, onSessionUpdated]);
@@ -101,8 +113,20 @@ export function Chat({ session, onSessionUpdated }: Props) {
   return (
     <div className="main">
       <div className="chat-header">
+        <DragHandle panelId="chat" />
         <div className="title">{session.title}</div>
-        <div className="meta">{session.model} · {session.cwd}</div>
+        <ModelPicker
+          modelId={session.model}
+          onChange={async (next) => {
+            try {
+              await updateSessionModel(session.id, next);
+              onSessionUpdated();
+            } catch (e: unknown) {
+              setErrorBanner(`Failed to switch model: ${String(e)}`);
+            }
+          }}
+        />
+        <div className="meta" title={session.cwd}>{session.cwd}</div>
       </div>
       {errorBanner && (
         <div className="banner">

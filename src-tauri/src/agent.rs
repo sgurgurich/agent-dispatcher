@@ -8,7 +8,7 @@ use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
 use crate::db::Db;
-use crate::keychain;
+use crate::secrets;
 
 #[derive(Default)]
 pub struct AgentManager {
@@ -81,16 +81,16 @@ pub async fn send_prompt(
     let session = db
         .get_session(&session_id)?
         .ok_or_else(|| anyhow!("Session not found"))?;
-    let mode = keychain::get(keychain::AUTH_MODE)?.unwrap_or_else(|| "api_key".to_string());
+    let mode = secrets::get(secrets::AUTH_MODE)?.unwrap_or_else(|| "api_key".to_string());
     let (env_name, secret) = match mode.as_str() {
         "oauth" => {
-            let tok = keychain::get(keychain::OAUTH_TOKEN)?.ok_or_else(|| {
+            let tok = secrets::get(secrets::OAUTH_TOKEN)?.ok_or_else(|| {
                 anyhow!("No OAuth token set. Add one in Settings or import from Claude Code.")
             })?;
             ("CLAUDE_CODE_OAUTH_TOKEN", tok)
         }
         _ => {
-            let key = keychain::get(keychain::API_KEY)?
+            let key = secrets::get(secrets::API_KEY)?
                 .ok_or_else(|| anyhow!("No API key set. Add one in Settings."))?;
             ("ANTHROPIC_API_KEY", key)
         }

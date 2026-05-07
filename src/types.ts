@@ -4,6 +4,16 @@ export interface Session {
   cwd: string;
   model: string;
   sdk_session_id: string | null;
+  folder_id: string | null;
+  position: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface Folder {
+  id: string;
+  name: string;
+  position: number;
   created_at: number;
   updated_at: number;
 }
@@ -42,8 +52,16 @@ export interface FileContent {
   truncated: boolean;
 }
 
-export const MODELS = [
-  { id: "claude-opus-4-7", label: "Opus 4.7" },
-  { id: "claude-sonnet-4-6", label: "Sonnet 4.6" },
-  { id: "claude-haiku-4-5", label: "Haiku 4.5" },
+export interface AnthropicModel {
+  id: string;
+  display_name: string | null;
+  created_at: string | null;
+}
+
+// Used only when the live `/v1/models` fetch fails (no network, no creds).
+// In normal operation, the model list is fetched from Anthropic at app start.
+export const FALLBACK_MODELS: AnthropicModel[] = [
+  { id: "claude-opus-4-7", display_name: "Claude Opus 4.7", created_at: null },
+  { id: "claude-sonnet-4-6", display_name: "Claude Sonnet 4.6", created_at: null },
+  { id: "claude-haiku-4-5-20251001", display_name: "Claude Haiku 4.5", created_at: null },
 ];

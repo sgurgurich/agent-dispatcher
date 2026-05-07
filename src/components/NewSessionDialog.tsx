@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { createSession, pickDirectory } from "../api";
-import { MODELS, type Session } from "../types";
+import type { Session } from "../types";
+import { useModels } from "./ModelsContext";
 
 interface Props {
   onClose: () => void;
@@ -8,9 +9,14 @@ interface Props {
 }
 
 export function NewSessionDialog({ onClose, onCreated }: Props) {
+  const { models } = useModels();
   const [title, setTitle] = useState("");
   const [cwd, setCwd] = useState("");
-  const [model, setModel] = useState(MODELS[1].id);
+  const [model, setModel] = useState(() => {
+    // Default to a Sonnet variant when present, else the first model.
+    const sonnet = models.find((m) => m.id.includes("sonnet"));
+    return sonnet?.id ?? models[0]?.id ?? "claude-sonnet-4-6";
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,8 +72,10 @@ export function NewSessionDialog({ onClose, onCreated }: Props) {
         <div className="row">
           <label>Model</label>
           <select value={model} onChange={(e) => setModel(e.target.value)}>
-            {MODELS.map((m) => (
-              <option key={m.id} value={m.id}>{m.label}</option>
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.display_name ?? m.id}
+              </option>
             ))}
           </select>
         </div>
