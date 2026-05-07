@@ -1,16 +1,20 @@
 import { useState } from "react";
-import { createSession, pickDirectory } from "../api";
-import { MODELS, type Session } from "../types";
+import { createProject, pickDirectory, type ProjectWithAgent } from "../api";
+import { useModels } from "./ModelsContext";
 
 interface Props {
   onClose: () => void;
-  onCreated: (s: Session) => void;
+  onCreated: (result: ProjectWithAgent) => void;
 }
 
-export function NewSessionDialog({ onClose, onCreated }: Props) {
-  const [title, setTitle] = useState("");
+export function NewProjectDialog({ onClose, onCreated }: Props) {
+  const { models } = useModels();
+  const [name, setName] = useState("");
   const [cwd, setCwd] = useState("");
-  const [model, setModel] = useState(MODELS[1].id);
+  const [model, setModel] = useState(() => {
+    const sonnet = models.find((m) => m.id.includes("sonnet"));
+    return sonnet?.id ?? models[0]?.id ?? "claude-sonnet-4-6";
+  });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -27,12 +31,12 @@ export function NewSessionDialog({ onClose, onCreated }: Props) {
     setBusy(true);
     setError(null);
     try {
-      const s = await createSession({
-        title: title.trim() || undefined,
+      const result = await createProject({
+        name: name.trim() || undefined,
         cwd,
         model,
       });
-      onCreated(s);
+      onCreated(result);
     } catch (e: any) {
       setError(String(e));
     } finally {
@@ -43,13 +47,13 @@ export function NewSessionDialog({ onClose, onCreated }: Props) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h2>New Session</h2>
+        <h2>New Project</h2>
         <div className="row">
-          <label>Title (optional)</label>
+          <label>Name (optional — defaults to folder name)</label>
           <input
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            placeholder="e.g. refactor payment service"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. payment-service"
           />
         </div>
         <div className="row">
@@ -64,10 +68,12 @@ export function NewSessionDialog({ onClose, onCreated }: Props) {
           </div>
         </div>
         <div className="row">
-          <label>Model</label>
+          <label>Model for the default agent</label>
           <select value={model} onChange={(e) => setModel(e.target.value)}>
-            {MODELS.map((m) => (
-              <option key={m.id} value={m.id}>{m.label}</option>
+            {models.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.display_name ?? m.id}
+              </option>
             ))}
           </select>
         </div>

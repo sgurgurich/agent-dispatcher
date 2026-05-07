@@ -3,10 +3,6 @@ use keyring::Entry;
 
 const SERVICE: &str = "com.gurgurich.agentmanager";
 
-pub const API_KEY: &str = "anthropic_api_key";
-pub const OAUTH_TOKEN: &str = "claude_code_oauth_token";
-pub const AUTH_MODE: &str = "auth_mode";
-
 fn entry(key: &str) -> Result<Entry> {
     Ok(Entry::new(SERVICE, key)?)
 }

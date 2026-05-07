@@ -7,6 +7,9 @@ where the official Claude Code app is unavailable. Cross-platform via Tauri 2.
   assistant text)
 - Sessions persist in a local SQLite database, like the Claude Code app
 - Per-session working directory (filesystem picker)
+- Built-in file browser + read-only code viewer scoped to the session's
+  working directory (sandboxed; the agent can't be tricked into reading
+  paths outside it)
 - Two auth modes (switchable in Settings):
   - **Claude subscription** — paste a Claude.ai OAuth token, or one-click
     import from a local Claude Code CLI install
@@ -36,8 +39,19 @@ where the official Claude Code app is unavailable. Cross-platform via Tauri 2.
 Prerequisites: [Rust](https://rustup.rs) and [Bun](https://bun.sh).
 
 ```bash
+./scripts/dev.sh
+```
+
+That's it. The script (re)installs deps if missing, kills any prior dev
+instance (Vite's port can't be shared across worktrees), rebuilds the
+sidecar, and runs `tauri:dev`. Works the same whether you're in the main
+checkout or a git worktree.
+
+If you'd rather drive each step manually:
+
+```bash
 bun install
-cd sidecar && bun install && cd ..
+(cd sidecar && bun install)
 bun run build:sidecar
 bun run tauri:dev
 ```
